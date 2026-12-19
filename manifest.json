@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Orion Video Downloader",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Поиск MP4 и HLS, диагностика загрузки на iOS",
   "permissions": [
     "<all_urls>",

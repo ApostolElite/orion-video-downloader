@@ -6,6 +6,7 @@
 
 [![Сборка](https://github.com/ApostolElite/orion-video-downloader/actions/workflows/build.yml/badge.svg)](https://github.com/ApostolElite/orion-video-downloader/actions/workflows/build.yml)
 [![Версия](https://img.shields.io/github/v/release/ApostolElite/orion-video-downloader?color=5759cc)](https://github.com/ApostolElite/orion-video-downloader/releases)
+[![Лицензия](https://img.shields.io/badge/license-GPL--3.0-5759cc)](LICENSE)
 [![Платформа](https://img.shields.io/badge/iOS-Orion%20Browser-5759cc)](https://kagi.com/orion/)
 
 [Скачать ZIP](https://github.com/ApostolElite/orion-video-downloader/releases/latest) ·
@@ -28,6 +29,14 @@ Orion Video Downloader — экспериментальное WebExtension с п
 | Прямые ссылки | Показывает полный URL, поддерживает копирование и скачивание. |
 | Быстрый поиск | Приоритетная очередь проверки качества, кэширование и настраиваемая параллельность. |
 | Компактный интерфейс | Перемещаемая кнопка, светлая и тёмная темы, настройки и дополнительные варианты качества. |
+
+## Интерфейс
+
+<div align="center">
+<img src="https://github.com/ApostolElite/orion-video-downloader/releases/download/v1.2.1/interface-demo.png" width="370" alt="Панель расширения с четырьмя тестовыми сериями и качеством 1080p и 720p">
+</div>
+
+*Скриншот сделан в тестовом Chromium с синтетическими видео и вымышленными адресами. Не снимок с iPhone.*
 
 ## Установка на iPhone / iPad
 
@@ -74,6 +83,7 @@ python3 scripts/build.py
 | `popup.html` | Всплывающее окно расширения |
 | `scripts/build.py` | Проверка структуры и упаковка ZIP |
 | `README.txt` | История версий и технические ограничения |
+| `LICENSE` | Полный текст лицензии GNU GPL v3.0 |
 
 ## Важные ограничения
 
@@ -86,5 +96,9 @@ python3 scripts/build.py
 ## Обратная связь
 
 При создании [Issue](https://github.com/ApostolElite/orion-video-downloader/issues/new) укажите версию расширения, iOS и Orion, ожидаемое поведение и шаги воспроизведения. Не публикуйте приватные видеоссылки, токены или cookies.
+
+## Лицензия
+
+Copyright © 2026 ApostolElite. Код проекта распространяется по [GNU General Public License v3.0 (GPL-3.0-only)](LICENSE). При распространении изменённых версий необходимо соблюдать условия GPL, включая предоставление соответствующего исходного кода.
 
 **Независимый проект**, не официальное расширение Kagi или Orion Browser.

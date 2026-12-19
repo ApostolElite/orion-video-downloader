@@ -50,8 +50,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  screenshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install demo tools
+        run: |
+          npm install --no-save --no-package-lock playwright@1.51.1
+          npx playwright install --with-deps chromium
+          python3 -m venv .demo-venv && .demo-venv/bin/pip install Pillow
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Capture actual extension with generated test media
+        run: |
+          .demo-venv/bin/python scripts/demo/create.py
+          node scripts/demo/screenshot.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interface-demo
+          path: demo-output/interface-demo.png
+          if-no-files-found: error
+          retention-days: 30
+
   release:
-    needs: build
+    needs: [build, screenshot]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
     permissions:
@@ -63,6 +87,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: OrionVideoDownloader-v${{ needs.build.outputs.version }}
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: interface-demo
           path: dist
       - name: Publish new version
         env:

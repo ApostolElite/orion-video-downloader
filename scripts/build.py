@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("manifest.json", "content.js", "background.js", "probe.js",
-         "popup.html", "README.txt")
+         "popup.html", "README.txt", "LICENSE")
 
 
 def main():
