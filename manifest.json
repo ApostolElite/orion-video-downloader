@@ -1,0 +1,38 @@
+{
+  "manifest_version": 2,
+  "name": "Orion Video Downloader",
+  "version": "1.2.0",
+  "description": "Поиск MP4 и HLS, диагностика загрузки на iOS",
+  "permissions": [
+    "<all_urls>",
+    "downloads",
+    "webRequest",
+    "tabs",
+    "storage"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": false
+  },
+  "browser_action": {
+    "default_popup": "popup.html",
+    "default_title": "Видео"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    "probe.js"
+  ]
+}

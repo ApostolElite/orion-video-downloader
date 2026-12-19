@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Build a flat, validated Orion extension ZIP from the repository."""
+import hashlib
+import json
+import re
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+FILES = ("manifest.json", "content.js", "background.js", "probe.js",
+         "popup.html", "README.txt")
+
+
+def main():
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    version = manifest["version"]
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version):
+        raise ValueError(f"Invalid extension version: {version!r}")
+    if manifest["manifest_version"] != 2:
+        raise ValueError("This package expects manifest version 2")
+    referenced = [*manifest["background"]["scripts"],
+                  manifest["browser_action"]["default_popup"],
+                  *manifest.get("web_accessible_resources", [])]
+    for script in manifest["content_scripts"]:
+        referenced.extend(script.get("js", []))
+        referenced.extend(script.get("css", []))
+    if not set(referenced).issubset(FILES):
+        raise ValueError("Manifest references files missing from package list")
+    dist = ROOT / "dist"
+    dist.mkdir(exist_ok=True)
+    target = dist / f"OrionVideoDownloader-v{version}.zip"
+    with ZipFile(target, "w", compression=ZIP_DEFLATED, compresslevel=9) as archive:
+        for name in FILES:
+            info = ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+            info.compress_type = ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, (ROOT / name).read_bytes(), compresslevel=9)
+    with ZipFile(target) as archive:
+        if archive.testzip() is not None or archive.namelist() != list(FILES):
+            raise ValueError("Archive verification failed")
+        for name in FILES:
+            if archive.read(name) != (ROOT / name).read_bytes():
+                raise ValueError(f"Archive content mismatch: {name}")
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="utf-8")
+    print(f"Built {target.name}: {target.stat().st_size} bytes, SHA-256 {digest}")
+
+
+if __name__ == "__main__":
+    main()
