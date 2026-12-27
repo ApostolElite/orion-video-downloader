@@ -19,7 +19,7 @@ const fs=require('node:fs');
   await page.exposeFunction('deliverBlock',m=>deliver(m));
   await page.route('**/*',r=>{
    const url=r.request().url();
-   if(url==='https://demo.example/')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><title>Горные маршруты</title><h1>Горные маршруты</h1><video title="Горные маршруты — Сезон 1 Серия 6" src="https://media.example/s01e06/ep.webm"></video>'});
+   if(url==='https://demo.example/')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><title>Горные маршруты</title><h1>Горные маршруты</h1><video title="Горные маршруты — Сезон 1 Серия 6" src="https://media.example/s01e06/ep.webm"></video>'});
    if(url===media&&r.request().resourceType()==='fetch')return r.abort('failed');
    if(url.endsWith('/ep.webm'))return r.fulfill({contentType:'video/webm',headers:{'content-disposition':'attachment; filename="ep.webm"'},body:bytes});
    return r.abort();
@@ -35,6 +35,7 @@ const fs=require('node:fs');
    Object.defineProperty(navigator,'share',{value:async({files})=>{globalThis.shared=files[0];}});
   });
   await page.goto('https://demo.example/',{waitUntil:'domcontentloaded'});
+  console.log(engine.name(),'test page title',await page.title(),await page.locator('h1').textContent());
   await page.addScriptTag({path:'content.js'});
   await page.locator('#float').click();
   await page.locator('article button.primary').first().click();

@@ -18,6 +18,12 @@ for(const [i,h,ext] of [[1,1080,'mp4'],[2,1080,'webm'],[3,720,'mp4'],[4,1080,'we
 }
 const webm='https://demo.example/ep.webm?episode=6&season=1&quality=720';
 t.found.set(webm,'Видео');assert.equal(t.filename(webm),'Горные маршруты — Сезон 1, серия 6 - 720p.webm');
+t.setPage([]);
+context.document.title='Горные маршруты';
+assert.equal(t.filename(webm),'Горные маршруты — Сезон 1, серия 6 - 720p.webm');
+context.document.title='';
+assert.doesNotMatch(t.filename(webm),/^Ep\b/i);
+t.setPage([{title:'Горные маршруты',role:'series',kind:'page',rank:8}]);
 const mimeURL='https://demo.example/watch?episode=7';t.sourceMimes.set(mimeURL,'video/webm; charset=utf-8');
 assert.equal(t.filename(mimeURL),'Горные маршруты — Серия 7.webm');
 const hls='https://demo.example/s01e08/index.m3u8';assert.equal(t.filename(hls,'ts'),'Горные маршруты — Сезон 1, серия 8.ts');
