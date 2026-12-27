@@ -1,5 +1,6 @@
-"""Install the exact submission ZIP in temporary Firefox. Use local synthetic media only."""
+"""Install both ZIPs in temporary Firefox. Use local synthetic media only."""
 import shutil
+import json
 import threading
 from functools import partial
 from pathlib import Path
@@ -23,17 +24,21 @@ options.add_argument("-headless")
 options.binary_location = shutil.which("firefox")
 with webdriver.Firefox(options=options, service=Service(shutil.which("geckodriver"))) as driver:
     driver.set_window_size(840, 1100)
-    package, = Path("dist").glob("*Firefox*.zip")
-    addon = driver.install_addon(str(package.resolve()), temporary=True)
-    assert addon == 'orion-video-downloader@apostolelite'
-    print('Installed in Firefox', driver.capabilities['browserVersion'], addon)
-    driver.get(f"http://127.0.0.1:{server.server_port}/")
-    wait = WebDriverWait(driver, 20)
-    host = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "html > div[style*='2147483647']"))
-    wait.until(lambda d: host.rect['width'] > 0)
-    host.click()
-    wait.until(lambda d: d.execute_script(
-        "return document.elementFromPoint(innerWidth-210,innerHeight-245)===arguments[0]", host))
-    print("Panel opened", host.rect)
-    driver.uninstall_addon(addon)
+    version = json.loads(Path("manifest.json").read_text())["version"]
+    for package in [Path("dist/OrionVideoDownloader.zip"), Path(f"dist/OrionVideoDownloader-Firefox-v{version}.zip")]:
+        addon = driver.install_addon(str(package.resolve()), temporary=True)
+        assert addon
+        if "Firefox" in package.name:
+            assert addon == 'orion-video-downloader@apostolelite'
+        print('Installed in Firefox', driver.capabilities['browserVersion'], addon)
+        driver.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(driver, 20)
+        host = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "html > div[style*='2147483647']"))
+        wait.until(lambda d: host.rect['width'] > 0)
+        host.click()
+        wait.until(lambda d: d.execute_script(
+            "return document.elementFromPoint(innerWidth-210,innerHeight-245)===arguments[0]", host))
+        print("Panel opened", host.rect)
+        driver.get("about:blank")
+        driver.uninstall_addon(addon)
 server.shutdown()

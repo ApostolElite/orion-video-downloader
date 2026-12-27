@@ -11,7 +11,7 @@
 [![Лицензия](https://img.shields.io/badge/license-GPL--3.0-5759cc)](LICENSE)
 [![Платформа](https://img.shields.io/badge/iOS-Orion%20Browser-5759cc)](https://kagi.com/orion/)
 
-[Сборки для Orion и Mozilla](https://github.com/ApostolElite/orion-video-downloader/releases) ·
+[Скачать ZIP для Orion](https://github.com/ApostolElite/orion-video-downloader/releases/latest/download/OrionVideoDownloader.zip) ·
 [Сборки](https://github.com/ApostolElite/orion-video-downloader/actions) ·
 [Сообщить об ошибке](https://github.com/ApostolElite/orion-video-downloader/issues)
 
@@ -42,9 +42,11 @@ Orion Video Downloader — экспериментальное WebExtension с п
 
 ## Установка в Orion на iPhone и iPad
 
-Для обновлений через Firefox Add-ons нужен опубликованный выпуск. [Порядок публикации и проверка обновления в Orion](FIREFOX.md). Firefox ZIP в GitHub Releases предназначен для подачи в Mozilla.
+1. [Скачайте последнюю версию OrionVideoDownloader.zip](https://github.com/ApostolElite/orion-video-downloader/releases/latest/download/OrionVideoDownloader.zip). Оставьте архив запакованным.
+2. Откройте **Orion → Расширения → + → Из файла** и выберите этот ZIP в «Файлах».
+3. Обновите вкладку с видео. Проверьте номер версии в меню расширения.
 
-Для старой ручной установки доступна [локальная сборка 1.2.2](https://github.com/ApostolElite/orion-video-downloader/releases/tag/v1.2.2). Она может вызвать предупреждение о webRequest. Версия 1.3.0 обходится без этого API.
+Для ручного обновления скачайте ZIP заново. Для обновлений через каталог Mozilla установите расширение из Firefox Add-ons после публикации. [Как подтвердить публикацию](FIREFOX.md).
 
 ## Использование
 
@@ -57,9 +59,11 @@ Orion Video Downloader — экспериментальное WebExtension с п
 
 На iPhone и iPad для прямых MP4 и WebM нажмите **Скачать с именем**, затем **В Файлы → Сохранить в Файлы**. Если системное меню не поддерживает формат, используйте **Сохранить**. Подготовка файла требует доступа к его содержимому и ограничена 192 МиБ. Имя можно изменить через меню карточки. Для больших файлов доступно **Скачать напрямую**. В этом режиме Orion может использовать имя сервера, например ep.webm.
 
-## Сборка для Firefox Add-ons
+## Сборка и выпуски
 
-Запустите `python3 scripts/build.py` из корня проекта. В каталоге dist появятся ZIP и его SHA-256. GitHub Actions проверяет JavaScript, имена файлов, установку во временный профиль Firefox и пакет через web-ext lint. Новые выпуски из main автоматически отправляются на проверку Mozilla через API.
+Команда `python3 scripts/build.py` создаёт установочный архив `dist/OrionVideoDownloader.zip` и контрольную сумму. С флагом `--firefox` создаётся пакет с настройками Mozilla.
+
+При каждом запуске Build Orion ZIP архив сохраняется в артефактах GitHub Actions на 30 дней. Для новой версии из main или тега v* после проверок создаётся GitHub Release с одним установочным ZIP. Повторная сборка той же версии не заменяет опубликованный файл. Отправка в магазин запускается отдельно и требует подтверждения.
 
 ## Важные ограничения
 

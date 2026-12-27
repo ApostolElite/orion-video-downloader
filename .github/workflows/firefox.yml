@@ -1,0 +1,58 @@
+name: Publish to Firefox Add-ons
+run-name: Firefox Add-ons • ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Номер выпуска GitHub без v, например 1.3.3'
+        required: true
+        type: string
+      confirm:
+        description: 'Подтверждаю отправку этой версии в публичный каталог Firefox Add-ons'
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: amo-listed
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm == true && github.ref == 'refs/heads/main' && github.repository == 'ApostolElite/orion-video-downloader'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify the selected release and prepare the matching Firefox package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || exit 1
+          tag="v$VERSION"
+          git merge-base --is-ancestor "refs/tags/$tag" "$GITHUB_SHA"
+          gh release download "$tag" --pattern 'OrionVideoDownloader.zip' -D "$RUNNER_TEMP"
+          git checkout --detach "refs/tags/$tag"
+          test "$(node -p "require('./manifest.json').version")" = "$VERSION"
+          python3 scripts/build.py
+          cmp "$RUNNER_TEMP/OrionVideoDownloader.zip" dist/OrionVideoDownloader.zip
+          python3 scripts/build.py --firefox
+          unzip -tq "dist/OrionVideoDownloader-Firefox-v$VERSION.zip"
+          git archive --format=zip -o source.zip HEAD
+      - name: Submit approved version to Mozilla
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: node scripts/amo.mjs

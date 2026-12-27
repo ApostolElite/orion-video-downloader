@@ -1,4 +1,4 @@
-name: Firefox AMO package
+name: Build Orion ZIP
 
 on:
   push:
@@ -44,17 +44,18 @@ jobs:
         run: test "$GITHUB_REF_NAME" = "v$VERSION"
       - name: Build and verify ZIP
         run: python3 scripts/build.py
-      - name: Validate submission with Mozilla web-ext
-        run: |
-          unzip -q dist/*.zip -d "$RUNNER_TEMP/amo"
-          npx --yes web-ext@latest lint --source-dir "$RUNNER_TEMP/amo"
-      - name: Upload unsigned Firefox submission
+      - name: Upload Orion ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: OrionVideoDownloader-Firefox-v${{ steps.version.outputs.version }}
-          path: dist/*
+          name: OrionVideoDownloader-v${{ steps.version.outputs.version }}
+          path: dist/OrionVideoDownloader.zip
           if-no-files-found: error
           retention-days: 30
+      - name: Validate internal Firefox build
+        run: |
+          python3 scripts/build.py --firefox
+          unzip -q dist/*Firefox*.zip -d "$RUNNER_TEMP/amo"
+          npx --yes web-ext@latest lint --source-dir "$RUNNER_TEMP/amo"
 
   screenshot:
     runs-on: ubuntu-24.04
@@ -74,6 +75,7 @@ jobs:
       - name: Test temporary installation in Firefox
         run: |
           python3 scripts/build.py
+          python3 scripts/build.py --firefox
           .demo-venv/bin/python scripts/demo/create.py
           .demo-venv/bin/python tests/firefox.py
       - name: Check four filename requests in Firefox and capture demo
@@ -102,11 +104,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: OrionVideoDownloader-Firefox-v${{ needs.build.outputs.version }}
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: interface-demo
+          name: OrionVideoDownloader-v${{ needs.build.outputs.version }}
           path: dist
       - name: Publish new version
         env:
@@ -118,44 +116,18 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; leaving its assets unchanged."
           else
-            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Orion Video Downloader • Firefox $tag" --notes "Unsigned ZIP for Mozilla Add-ons submission. See FIREFOX.md for test and publication instructions." --latest=false
-          fi
+            zip=dist/OrionVideoDownloader.zip
+            digest=$(sha256sum "$zip" | cut -d' ' -f1)
+            cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ### Установка в Orion на iPhone и iPad
 
-  mozilla:
-    name: Submit listed version to Firefox Add-ons
-    needs: [build, release]
-    if: github.ref == 'refs/heads/main' && github.repository == 'ApostolElite/orion-video-downloader'
-    runs-on: ubuntu-latest
-    concurrency: amo-listed
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Confirm this commit is the released version
-        id: target
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -eu
-          target=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)
-          if [ "$target" = "$GITHUB_SHA" ]; then
-            echo "publish=yes" >> "$GITHUB_OUTPUT"
-            gh release download "v$VERSION" --pattern '*.zip' -D dist
-            cp dist/*.zip "$RUNNER_TEMP/release.zip"
-            python3 scripts/build.py
-            cmp "$RUNNER_TEMP/release.zip" "dist/OrionVideoDownloader-Firefox-v$VERSION.zip"
-            git archive --format=zip -o source.zip HEAD
-          else
-            echo 'Unchanged version, skipping submission.'
+          1. [Скачайте OrionVideoDownloader.zip](https://github.com/$GH_REPO/releases/download/$tag/OrionVideoDownloader.zip) и оставьте архив запакованным.
+          2. В Orion откройте **Расширения → + → Из файла** и выберите скачанный ZIP.
+          3. Обновите страницу с видео и нажмите фиолетовую кнопку.
+
+          Для ручного обновления используйте установочный ZIP следующего выпуска. Архивы Source code предназначены для разработчиков.
+
+          SHA-256 — $digest
+          EOF
+            gh release create "$tag" "$zip" --target "$GITHUB_SHA" --title "Orion Video Downloader $tag" --notes-file "$RUNNER_TEMP/notes.md" --latest
           fi
-      - name: Submit tested ZIP, source and privacy policy
-        if: steps.target.outputs.publish == 'yes'
-        env:
-          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
-        run: node scripts/amo.mjs

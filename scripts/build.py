@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build a flat, validated Orion extension ZIP from the repository."""
+import argparse
 import hashlib
 import json
 import re
@@ -12,6 +13,9 @@ FILES = ("manifest.json", "content.js", "background.js", "probe.js",
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--firefox", action="store_true", help="Build a separate AMO submission")
+    firefox = parser.parse_args().firefox
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     version = manifest["version"]
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version):
@@ -32,18 +36,26 @@ def main():
         raise ValueError("Manifest references files missing from package list")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    target = dist / f"OrionVideoDownloader-Firefox-v{version}.zip"
+    payload = {name: (ROOT / name).read_bytes() for name in FILES}
+    if firefox:
+        if manifest["browser_specific_settings"]["gecko"]["id"] != "orion-video-downloader@apostolelite":
+            raise ValueError("Unexpected Firefox extension ID")
+        target = dist / f"OrionVideoDownloader-Firefox-v{version}.zip"
+    else:
+        manifest.pop("browser_specific_settings", None)
+        payload["manifest.json"] = (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode()
+        target = dist / "OrionVideoDownloader.zip"
     with ZipFile(target, "w", compression=ZIP_DEFLATED, compresslevel=9) as archive:
         for name in FILES:
             info = ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
             info.compress_type = ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
-            archive.writestr(info, (ROOT / name).read_bytes(), compresslevel=9)
+            archive.writestr(info, payload[name], compresslevel=9)
     with ZipFile(target) as archive:
         if archive.testzip() is not None or archive.namelist() != list(FILES):
             raise ValueError("Archive verification failed")
         for name in FILES:
-            if archive.read(name) != (ROOT / name).read_bytes():
+            if archive.read(name) != payload[name]:
                 raise ValueError(f"Archive content mismatch: {name}")
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="utf-8")

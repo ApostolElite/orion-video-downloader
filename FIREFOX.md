@@ -2,11 +2,16 @@
 
 Цель — установка из каталога Mozilla и проверка новых версий встроенной кнопкой Orion на iPhone. Публикация в GitHub Releases сама по себе не обновляет карточку Mozilla. У расширения нет собственного сервера обновлений.
 
-## Автоматическая отправка
+## Публикация по подтверждению
 
-Измените версии в manifest.json, content.js, popup.html и внесите изменения в main. После проверок GitHub Actions создаёт выпуск и при совпадении его тега с коммитом main отправляет ZIP в публичный канал Mozilla. Используются секреты AMO_JWT_ISSUER и AMO_JWT_SECRET. Исходники и политика конфиденциальности прикладываются через API. Отправка не означает одобрения. Следите за ответом в Developer Hub.
+Начиная с 1.3.3, новый GitHub Release содержит только установочный ZIP для Orion. Публикация в Firefox Add-ons запускается независимо.
 
-Повторный запуск того же задания после сбоя пропустит уже поданную последнюю версию и повторит проверку сопроводительных материалов. Для исправления кода после выпуска повысьте версию. Изменения в pull request не отправляются в магазин.
+1. Проверьте установочный ZIP на iPhone. Запомните номер версии выпуска.
+2. Откройте [Actions → Publish to Firefox Add-ons](https://github.com/ApostolElite/orion-video-downloader/actions/workflows/firefox.yml) и нажмите **Run workflow**.
+3. Оставьте ветку **main** и введите номер опубликованного выпуска без буквы v, например **1.3.3**.
+4. Поставьте галочку **Подтверждаю отправку этой версии в публичный каталог Firefox Add-ons** и нажмите **Run workflow**.
+
+Без галочки задание пропускается. Для выбранного тега проверяются история main, версия манифеста и побайтное совпадение ZIP с выпуском. Пакет с настройками Firefox и архив исходников передаются Mozilla с помощью секретов AMO_JWT_ISSUER и AMO_JWT_SECRET. Следите за решением модераторов в [Developer Hub](https://addons.mozilla.org/developers/addon/orion-video-downloader/versions). Не запускайте повторно старые автоматические задания публикации из выпусков 1.3.1 и 1.3.2.
 
 ## Текст карточки
 
@@ -26,13 +31,13 @@ This independent extension detects media in HTML, embedded players and page reso
 
 No login is required. Serve a local HTML page containing a video element with a source such as mountain-trails-s01e03-720p.mp4 and a matching test file via python3 -m http.server 8000. Visit http://127.0.0.1:8000/ and click the floating button. Verify the episode number and use the download action. The attached screenshot uses generated landscape artwork.
 
-Build on Linux with Python 3.11+ from the extracted source directory using python3 scripts/build.py. No dependency installation, transpilation or minification is required. The script packages the original files into dist/ with fixed timestamps. JetBrains Mono Regular is an unmodified font from JetBrains Mono v2.304 with the SIL OFL in fonts/OFL.txt.
+Build on Linux with Python 3.11+ from the extracted source directory using python3 scripts/build.py --firefox. No dependency installation, transpilation or minification is required. The script packages the original files into dist/ with fixed timestamps. JetBrains Mono Regular is an unmodified font from JetBrains Mono v2.304 with the SIL OFL in fonts/OFL.txt.
 
 ## Проверка обновления на iPhone
 
 1. В Orion включите поддержку расширений Firefox. Отключите старую локальную копию. Через меню расширений и «+» откройте Firefox Add-ons, найдите опубликованную карточку и установите расширение оттуда. Если локальная копия мешает установке, сохраните её ZIP и удалите дубликат.
 2. Перезагрузите страницу с видео. Проверьте версию во всплывающем окне расширения, появление кнопки и загрузку видео с понятным именем. Для встроенного плеера проверьте отдельно, что видны все доступные серии.
-3. Для следующего выпуска сохраните идентификатор `orion-video-downloader@apostolelite`, повысьте версию в manifest.json и обновите её в popup.html и content.js. Проверьте результат задания отправки и статус версии в My Add-ons.
+3. Для следующего выпуска сохраните идентификатор `orion-video-downloader@apostolelite`, повысьте версию в manifest.json и обновите её в popup.html и content.js. Подтвердите публикацию выбранного выпуска. Проверьте результат задания отправки и статус версии в My Add-ons.
 4. Когда в каталоге станет доступна следующая версия, откройте в Orion меню расширений, нажмите кнопку обновления и сравните версию до и после. Перезагрузите вкладку с видео. Наличие кнопки само по себе не говорит о наличии новой версии.
 
 Такой переход между двумя опубликованными версиями ещё не проверялся на физическом iPhone. Поддержка WebExtensions в Orion предварительная.
