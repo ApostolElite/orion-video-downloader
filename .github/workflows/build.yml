@@ -79,6 +79,10 @@ jobs:
       - name: Check four filename requests in Firefox and capture demo
         run: |
           node scripts/demo/screenshot.cjs
+      - name: Check iPhone named file with a simulated share sheet
+        run: |
+          ffmpeg -loglevel error -i demo-output/ep1.mp4 -t 1 -vf scale=320:180 -c:v libvpx-vp9 -threads 2 demo-output/ep.webm
+          node tests/named-file.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: interface-demo
@@ -116,3 +120,42 @@ jobs:
           else
             gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Orion Video Downloader • Firefox $tag" --notes "Unsigned ZIP for Mozilla Add-ons submission. See FIREFOX.md for test and publication instructions." --latest=false
           fi
+
+  mozilla:
+    name: Submit listed version to Firefox Add-ons
+    needs: [build, release]
+    if: github.ref == 'refs/heads/main' && github.repository == 'ApostolElite/orion-video-downloader'
+    runs-on: ubuntu-latest
+    concurrency: amo-listed
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm this commit is the released version
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          target=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)
+          if [ "$target" = "$GITHUB_SHA" ]; then
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+            gh release download "v$VERSION" --pattern '*.zip' -D dist
+            cp dist/*.zip "$RUNNER_TEMP/release.zip"
+            python3 scripts/build.py
+            cmp "$RUNNER_TEMP/release.zip" "dist/OrionVideoDownloader-Firefox-v$VERSION.zip"
+            git archive --format=zip -o source.zip HEAD
+          else
+            echo 'Unchanged version, skipping submission.'
+          fi
+      - name: Submit tested ZIP, source and privacy policy
+        if: steps.target.outputs.publish == 'yes'
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: node scripts/amo.mjs
