@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("manifest.json", "content.js", "background.js", "probe.js",
-         "popup.html", "icon.svg", "fonts/JetBrainsMono-Regular.woff2", "fonts/OFL.txt", "LICENSE")
+         "popup.html", "fonts/JetBrainsMono-Regular.woff2", "fonts/OFL.txt", "LICENSE") + tuple(f"icons/{n}.png" for n in (16, 32, 48, 64, 96, 128, 256))
 
 
 def main():
@@ -18,7 +18,11 @@ def main():
         raise ValueError(f"Invalid extension version: {version!r}")
     if manifest["manifest_version"] != 2:
         raise ValueError("This package expects manifest version 2")
-    referenced = [*manifest["icons"].values(), *manifest["background"]["scripts"],
+    for size, path in manifest["icons"].items():
+        data = (ROOT / path).read_bytes()
+        if data[:8] != bytes.fromhex("89504e470d0a1a0a") or data[16:24] != int(size).to_bytes(4, "big") * 2:
+            raise ValueError(f"Incorrect icon dimensions: {path}")
+    referenced = [*manifest["browser_action"]["default_icon"].values(), *manifest["icons"].values(), *manifest["background"]["scripts"],
                   manifest["browser_action"]["default_popup"],
                   *manifest.get("web_accessible_resources", [])]
     for script in manifest["content_scripts"]:

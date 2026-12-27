@@ -15,6 +15,7 @@ const path=require('path');
   if(u==='https://demo.example/')return r.fulfill({contentType:'text/html; charset=utf-8',body:markup});
   if(u==='https://demo.example/probe.js')return r.fulfill({contentType:'application/javascript',body:fs.readFileSync('probe.js')});
   if(u.endsWith('.woff2'))return r.fulfill({contentType:'font/woff2',body:fs.readFileSync('fonts/JetBrainsMono-Regular.woff2')});
+  if(u.endsWith('/icons/96.png'))return r.fulfill({contentType:'image/png',body:fs.readFileSync('icons/96.png')});
   const i=urls.indexOf(u);
   if(i>=0){const data=fs.readFileSync('demo-output/ep'+(i+1)+'.mp4'),range=r.request().headers().range;let start=0,end=data.length-1;
    if(range){const m=/bytes=(\d+)-(\d*)/.exec(range);if(m){start=+m[1];end=m[2]?Math.min(+m[2],end):end;}return r.fulfill({status:206,headers:{'content-type':'video/mp4','accept-ranges':'bytes','content-range':`bytes ${start}-${end}/${data.length}`,'access-control-allow-origin':'*'},body:data.subarray(start,end+1)});}
@@ -26,7 +27,9 @@ const path=require('path');
  await page.goto('https://demo.example/');
  await page.addScriptTag({path:'content.js'});
  await page.locator('#float').waitFor();
+ await page.waitForFunction(()=>[...document.querySelectorAll('div')].some(x=>x.shadowRoot?.querySelector('#float img')?.naturalWidth===96));
  await page.locator('#float').click();
+ assert.equal(await page.locator('.ovd-logo img').evaluate(img=>img.naturalWidth),96);
  await page.waitForFunction(()=>document.querySelectorAll('div').length>0 && [...document.querySelectorAll('div')].some(x=>x.shadowRoot?.querySelectorAll('article').length===4),{},{timeout:20000});
  await page.waitForTimeout(3000);
  console.log(await page.locator('article').count(),await page.locator('.ovd-title').allTextContents(),await page.locator('.ovd-quality').allTextContents());

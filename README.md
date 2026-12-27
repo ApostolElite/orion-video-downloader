@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="icons/256.png" width="104" alt="">
+
 # Orion Video Downloader
 
 **Поиск и скачивание видео в Orion Browser на iOS**
@@ -33,10 +35,10 @@ Orion Video Downloader — экспериментальное WebExtension с п
 ## Интерфейс
 
 <div align="center">
-<img src="https://github.com/ApostolElite/orion-video-downloader/releases/download/v1.2.2/interface-demo.png" width="370" alt="Панель расширения с четырьмя тестовыми сериями и качеством 1080p и 720p">
+<img src="https://github.com/ApostolElite/orion-video-downloader/releases/download/v1.3.2/interface-demo.png" width="370" alt="Панель расширения с четырьмя тестовыми сериями и качеством 1080p и 720p">
 </div>
 
-*Скриншот сделан в тестовом Chromium с синтетическими видео и вымышленными адресами. Не снимок с iPhone.*
+*Скриншот сделан в тестовом Firefox с синтетическими видео и вымышленными адресами. Не снимок с iPhone.*
 
 ## Установка в Orion на iPhone и iPad
 
