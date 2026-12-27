@@ -65,8 +65,79 @@ async function nativeDownload(m,url,tabId){
  if(id!=null){entry.id=id;ownDownloads.set(id,entry);checkCompletedName(id,entry);}return id;
 
 }
+// One streamed response per tab. Pull small blocks so WebKit never has to
+// serialize an entire video through runtime.sendMessage.
+const namedStreams=new Map();
+const blockSize=384*1024;
+function closeStream(job){
+ if(namedStreams.get(job.tab)===job)namedStreams.delete(job.tab);
+ clearTimeout(job.timer);
+ job.controller.abort();
+ job.reader?.cancel().catch(()=>{});
+}
+function keepStream(job){
+ clearTimeout(job.timer);
+ job.timer=setTimeout(()=>closeStream(job),24000);
+}
+async function namedBlock(m,sender){
+ const tab=sender.tab.id;
+ let job=namedStreams.get(tab);
+ if(typeof m.key!=='string'||!m.key||m.key.length>100)throw Error('Неизвестный запрос');
+ if(m.kind==='fileCancel'){
+   if(job?.key===m.key)closeStream(job);
+   return {cancelled:true};
+ }
+ if(m.offset===0){
+   const url=OVDCore.http(m.url);
+   if(job)closeStream(job);
+   job={tab,url,key:m.key,controller:new AbortController(),offset:0,total:0};
+   namedStreams.set(tab,job);
+ }
+ if(!job||job.key!==m.key||m.offset!==job.offset||job.busy)throw Error('Соединение прервано');
+ job.busy=true;
+ keepStream(job);
+ try{
+   if(!job.reader){
+     const response=await fetch(job.url,{credentials:'include',signal:job.controller.signal});
+     if(response.status!==200)throw Error('HTTP '+response.status);
+     if(!response.body?.getReader)throw Error('Нет потокового чтения');
+     const encoding=response.headers.get('content-encoding');
+     if(!encoding||encoding==='identity')job.total=Number(response.headers.get('content-length'))||0;
+     if(job.total>OVDCore.LIMIT)throw Error('Файл больше 192 МиБ');
+     job.reader=response.body.getReader();
+   }
+   const buf=new Uint8Array(blockSize);
+   let count=0,done=false;
+   while(count<blockSize){
+     if(!job.tail?.length){
+       const chunk=await job.reader.read();
+       if(chunk.done){done=true;break;}
+       job.tail=chunk.value;
+     }
+     const size=Math.min(job.tail.length,blockSize-count);
+     if(job.offset+count+size>OVDCore.LIMIT)throw Error('Файл больше 192 МиБ');
+     buf.set(job.tail.subarray(0,size),count);
+     job.tail=job.tail.subarray(size);
+     count+=size;
+   }
+   if(job.controller.signal.aborted)throw Error('Время ожидания истекло');
+   job.offset+=count;
+   if(job.total&&(job.offset>job.total||(done&&job.offset!==job.total)))throw Error('Неполный ответ сервера');
+   let str='';
+   for(let i=0;i<count;i+=16384)str+=String.fromCharCode(...buf.subarray(i,Math.min(count,i+16384)));
+   const result={base64:btoa(str),done,total:job.total,offset:job.offset};
+   if(done)closeStream(job);else keepStream(job);
+   return result;
+ }catch(e){closeStream(job);throw e;}
+ finally{job.busy=false;}
+}
 api.runtime.onMessage.addListener((m,s,reply)=>{
  if(!s.tab)return;
+ if(m.kind==='fileBlock'||m.kind==='fileCancel'){
+   if(s.frameId>0)return;
+   namedBlock(m,s).then(reply,e=>reply({error:String(e.message||e)}));
+   return true;
+ }
  if(m.kind==='frameMedia'){
    if(s.frameId===0||m.data?.ovd!==1)return;
    const packet={kind:'ovdFrame',data:m.data,frameUrl:s.url};

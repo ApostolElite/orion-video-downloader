@@ -1,0 +1,50 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const {randomBytes}=require('node:crypto');
+
+function background(fetch){
+ let listener;
+ const browser={runtime:{onMessage:{addListener(fn){listener=fn;}}}};
+ const ctx={browser,fetch,URL,AbortController,btoa,TextDecoder,TextEncoder,setTimeout,clearTimeout};
+ vm.runInNewContext(fs.readFileSync('background.js','utf8'),ctx);
+ return (msg,id=5)=>new Promise((resolve,reject)=>{
+  if(!listener(msg,{tab:{id},frameId:0},resolve))reject(Error('Missing handler'));
+ });
+}
+module.exports=background;
+
+async function test(){
+ const url='https://media.example/s01e06/ep.webm';
+ const source=fs.readFileSync('content.js','utf8');
+ const ctx={URL,AbortController,atob,crypto:globalThis.crypto,Blob,location:{origin:'https://demo.example'},
+  OVDCore:{LIMIT:192*1024*1024},request:async()=>{throw TypeError('Load failed');}};
+ vm.runInNewContext(source.slice(source.indexOf('const namedChoice='),source.indexOf('const nativePending='))+';this.get=namedRequest',ctx);
+ for(const size of [599,384*1024,1200007]){
+  let count=0;
+  const bytes=randomBytes(size);
+  ctx.send=background(async u=>{
+   assert.equal(u,url);count++;
+   return new Response(bytes,{headers:size===599?{}:{'content-length':String(size)}});
+  });
+  const result=await ctx.get(url,new AbortController().signal,()=>{});
+  assert.deepEqual(Buffer.from(await result.blob.arrayBuffer()),bytes);
+  assert.equal(count,1);
+ }
+ const msg={key:'abc',kind:'fileBlock',url,offset:0};
+ for(const [total,reason] of [[192*1024*1024+1,/192/],[800,/Неполный/]]){
+  const send=background(async()=>new Response(randomBytes(300),{headers:{'content-length':String(total)}}));
+  assert.match((await send(msg)).error,reason);
+ }
+ const send=background(async()=>new Response(randomBytes(500000)));
+ const first=await send(msg);
+ assert.equal(first.done,false);
+ const next={...msg,offset:first.offset};
+ assert.ok((await send(next,22)).error);
+ await send({...msg,kind:'fileCancel'});
+ assert.ok((await send(next)).error);
+ ctx.send=background(async()=>new Response(null,{status:403}));
+ await assert.rejects(ctx.get(url,new AbortController().signal,()=>{}),/403/);
+ console.log('Stream fallback, byte equality, limits, cancellation and tab isolation passed');
+}
+if(require.main===module)test().catch(e=>{console.error(e);process.exit(1)});

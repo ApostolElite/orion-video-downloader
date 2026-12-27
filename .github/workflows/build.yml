@@ -31,7 +31,9 @@ jobs:
           node --check background.js
           node --check probe.js
       - name: Test episode and download filenames
-        run: node tests/download-names.cjs
+        run: |
+          node tests/download-names.cjs
+          node tests/file-stream.cjs
       - name: Read version
         id: version
         run: |
@@ -67,7 +69,7 @@ jobs:
       - name: Install demo tools
         run: |
           npm install --no-save --no-package-lock playwright@1.51.1
-          npx playwright install --with-deps firefox
+          npx playwright install --with-deps firefox webkit
           python3 -m venv .demo-venv && .demo-venv/bin/pip install Pillow selenium
           command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - uses: browser-actions/setup-firefox@v1
