@@ -35,24 +35,14 @@ assert.equal(t.safeVideoStem(' .. '),'Видео');assert.equal(t.safeVideoStem(
 
 const event=()=>({addListener(fn){this.fn=fn;}});
 async function checkBackground(){
- const changed=event(),onMessage=event(),notifications=[],options=[];let seq=40,actual='',state='in_progress';
- const browser={runtime:{id:'orion-test',onMessage},tabs:{onRemoved:event(),onUpdated:event(),sendMessage:async(id,msg)=>notifications.push([id,msg])},downloads:{onChanged:changed,
-  async download(opts){options.push(opts);const id=++seq;return id;},
-  async search(){return [{state,filename:actual}]}
- }};
+ const onMessage=event(),notifications=[];
+ const browser={runtime:{id:'orion-test',onMessage},tabs:{sendMessage:async(id,msg)=>notifications.push([id,msg])}};
  vm.runInNewContext(fs.readFileSync('background.js','utf8'),{browser,URL,TextEncoder,TextDecoder,setTimeout,clearTimeout,console});
  await new Promise(resolve=>onMessage.fn({kind:'frameMedia',data:{ovd:1,url:'https://demo.example/ep.webm'}},{tab:{id:5},frameId:2,url:'https://demo.example/player'},resolve));
  assert.equal(notifications[0][0],5);
  assert.equal(notifications.pop()[1].frameUrl,'https://demo.example/player');
- const send=m=>new Promise(resolve=>onMessage.fn(m,{tab:{id:5}},resolve));
- const url='https://demo.example/ep.webm',filename='Горные маршруты — Серия 6.webm';
- assert.equal((await send({kind:'download',url,filename})).id,41);
- assert.equal(options[0].filename,filename);
- state='complete';actual='/Downloads/ep.webm';changed.fn({id:41,state:{current:'complete'}});await new Promise(r=>setImmediate(r));
- assert.equal(notifications.length,1);assert.equal(notifications[0][1].kind,'ovdDownloadName');
- state='in_progress';assert.equal((await send({kind:'download',url,filename,saveAs:true})).id,42);assert.equal(options[1].saveAs,true);
- state='complete';actual='/Downloads/custom.webm';changed.fn({id:42,state:{current:'complete'}});await new Promise(r=>setImmediate(r));assert.equal(notifications.length,1);
- state='in_progress';await send({kind:'download',url,filename});state='complete';actual='/Downloads/Горные маршруты — Серия 6 (1).webm';changed.fn({id:43,state:{current:'complete'}});await new Promise(r=>setImmediate(r));assert.equal(notifications.length,1);
- assert.equal(options.length,3,'no additional native downloads');
+ assert.equal(onMessage.fn({kind:'download',url:webm},{tab:{id:5}},()=>assert.fail()),undefined);
+ assert.ok(!JSON.parse(fs.readFileSync('manifest.json','utf8')).permissions.includes('downloads'));
+ assert.ok(!source.includes('имя сервера'));
 }
 checkBackground().then(()=>console.log('Download filename tests passed')).catch(e=>{console.error(e);process.exit(1)});

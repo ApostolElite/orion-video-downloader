@@ -30,6 +30,7 @@ jobs:
           node --check content.js
           node --check background.js
           node --check probe.js
+          node --check spool.js
       - name: Test episode and download filenames
         run: |
           node tests/download-names.cjs
@@ -94,6 +95,8 @@ jobs:
         run: |
           ffmpeg -loglevel error -i demo-output/ep1.mp4 -t 1 -vf scale=320:180 -c:v libvpx-vp9 -threads 2 demo-output/ep.webm
           node tests/named-file.cjs
+      - name: Save and verify a 200 MiB file in Firefox and WebKit
+        run: node tests/large-file.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: interface-demo

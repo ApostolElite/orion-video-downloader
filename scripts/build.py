@@ -9,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("manifest.json", "content.js", "background.js", "probe.js",
-         "popup.html", "fonts/JetBrainsMono-Regular.woff2", "fonts/OFL.txt", "LICENSE") + tuple(f"icons/{n}.png" for n in (16, 32, 48, 64, 96, 128, 256))
+         "popup.html", "spool.html", "spool.js", "fonts/JetBrainsMono-Regular.woff2", "fonts/OFL.txt", "LICENSE") + tuple(f"icons/{n}.png" for n in (16, 32, 48, 64, 96, 128, 256))
 
 
 def main():

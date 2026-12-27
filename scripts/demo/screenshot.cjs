@@ -37,10 +37,19 @@ const path=require('path');
  const titles=await page.locator('.ovd-title').allTextContents();
  for(let i=0;i<4;i++)assert.match(titles[i],new RegExp('серия\\s+'+(i+1),'i'));
  const cards=page.locator('article');
- for(let i=0;i<4;i++)await cards.nth(i).getByRole('button',{name:'Скачать',exact:true}).click();
- await page.waitForFunction(()=>globalThis.testDownloads?.length===4);
- const requests=await page.evaluate(()=>globalThis.testDownloads);
- for(let i=0;i<4;i++)assert.equal(requests[i].filename,'Горные маршруты — Сезон 1, серия '+(i+1)+' - '+[1080,1080,720,1080][i]+'p.mp4');
- console.log('Verified four download requests with exact episode filenames');
+ for(let i=0;i<4;i++){
+   await cards.nth(i).getByRole('button',{name:'Скачать с именем',exact:true}).click();
+   const ready=cards.nth(i).getByRole('button',{name:'Сохранить',exact:true});
+   await ready.waitFor();
+   const event=page.waitForEvent('download');
+   await ready.click();
+   const download=await event;
+   assert.equal(download.suggestedFilename(),'Горные маршруты — Сезон 1, серия '+(i+1)+' - '+[1080,1080,720,1080][i]+'p.mp4');
+   assert.deepEqual(fs.readFileSync(await download.path()),fs.readFileSync('demo-output/ep'+(i+1)+'.mp4'));
+   await cards.nth(i).locator('.ovd-menu summary').click();
+   await cards.nth(i).getByRole('button',{name:'Освободить память'}).click();
+ }
+ assert.equal(await page.evaluate(()=>globalThis.testDownloads?.length||0),0);
+ console.log('Verified four saved videos with exact episode filenames and original contents');
  await browser.close();
 })().catch(e=>{console.error(e);process.exit(1)});

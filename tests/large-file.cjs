@@ -1,0 +1,61 @@
+const {firefox,webkit}=require('playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const total=200*1024*1024+17;
+async function test(engine){
+ const browser=await engine.launch();
+ try{
+  const page=await browser.newPage({acceptDownloads:true});
+  page.setDefaultTimeout(90000);
+  await page.route('**/*',r=>{
+   const url=new URL(r.request().url());
+   if(url.pathname==='/')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><title>Горные маршруты</title><h1>Горные маршруты</h1><video preload="none" title="Горные маршруты — Сезон 1 Серия 6" src="/s01e06/ep.webm"></video>'});
+   if(['/spool.html','/spool.js'].includes(url.pathname))return r.fulfill({path:url.pathname.slice(1)});
+   return r.abort();
+  });
+  await page.addInitScript(size=>{
+   globalThis.browser={runtime:{getURL:n=>'https://demo.example/'+n,onMessage:{addListener(){}},
+    sendMessage:async m=>m.kind==='writerTicket'?'fixture':m.kind==='claimWriter'?true:null}};
+   const original=Element.prototype.attachShadow;
+   Element.prototype.attachShadow=function(o){return original.call(this,{...o,mode:'open'});};
+   const real=window.fetch;
+   window.fetch=(url,options)=>{
+    if(!String(url).endsWith('/ep.webm')||options?.headers?.Range)return real(url,options);
+    let offset=0;
+    return Promise.resolve(new Response(new ReadableStream({
+     pull(controller){
+      if(offset===size){controller.close();return;}
+      const bytes=new Uint8Array(Math.min(size-offset,1024*1024));
+      bytes.fill(offset/1048576);
+      if(!offset)bytes.set([26,69,223,163]);
+      offset+=bytes.length;
+      controller.enqueue(bytes);
+     }
+    }),{headers:{'content-type':'video/webm','content-length':String(size)}}));
+   };
+  },total);
+  await page.goto('https://demo.example/',{waitUntil:'domcontentloaded'});
+  await page.addScriptTag({path:'content.js'});
+  await page.locator('#float').click();
+  await page.locator('article button.primary').first().click();
+  const ready=page.getByRole('button',{name:'Сохранить',exact:true});
+  await page.locator('.ovd-message').first().waitFor();
+  console.log('Prepared',engine.name(),await page.locator('.ovd-message').first().innerText());
+  await ready.waitFor();
+  const disk=page.frames().some(f=>f.url().endsWith('/spool.html'));
+  const [download]=await Promise.all([page.waitForEvent('download'),ready.click()]);
+  assert.match(download.suggestedFilename(),/Горные маршруты.*серия 6.*\.webm$/i);
+  const path=await download.path();
+  assert.equal(fs.statSync(path).size,total);
+  let pos=0;
+  for await(const data of fs.createReadStream(path,{highWaterMark:1048576})){
+   const expected=Buffer.alloc(data.length,pos/1048576);
+   if(!pos)expected.set([26,69,223,163]);
+   assert.ok(data.equals(expected),'bytes at '+pos);
+   pos+=data.length;
+  }
+  assert.equal(pos,total);
+  console.log('Verified large named download',engine.name(),disk?'disk':'blob',pos,download.suggestedFilename());
+ }finally{await browser.close();}
+}
+(async()=>{for(const engine of [firefox,webkit])await test(engine);})().catch(e=>{console.error(e);process.exit(1)});

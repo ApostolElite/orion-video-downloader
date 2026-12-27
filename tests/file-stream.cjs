@@ -18,8 +18,8 @@ async function test(){
  const url='https://media.example/s01e06/ep.webm';
  const source=fs.readFileSync('content.js','utf8');
  const ctx={URL,AbortController,atob,crypto:globalThis.crypto,Blob,location:{origin:'https://demo.example'},
-  OVDCore:{LIMIT:192*1024*1024},request:async()=>{throw TypeError('Load failed');}};
- vm.runInNewContext(source.slice(source.indexOf('const namedChoice='),source.indexOf('const nativePending='))+';this.get=namedRequest',ctx);
+  AbortController,setTimeout,clearTimeout,fetch:async()=>{throw TypeError('Load failed');}};
+ vm.runInNewContext(source.slice(source.indexOf('const namedChoice='),source.indexOf('async function download(u,k)'))+';this.get=namedRequest',ctx);
  for(const size of [599,384*1024,1200007]){
   let count=0;
   const bytes=randomBytes(size);
@@ -31,8 +31,23 @@ async function test(){
   assert.deepEqual(Buffer.from(await result.blob.arrayBuffer()),bytes);
   assert.equal(count,1);
  }
+ // A complete cross-origin stream, including a non-aligned final block.
+ const total=200*1024*1024+17;
+ const chunk=Buffer.alloc(512*1024,73);
+ let sent=0;
+ ctx.send=background(async()=>new Response(new ReadableStream({
+  pull(controller){
+   if(sent===total){controller.close();return;}
+   const b=chunk.subarray(0,Math.min(chunk.length,total-sent));
+   controller.enqueue(b);sent+=b.length;
+  }
+ }),{headers:{'content-length':String(total)}}));
+ const large=await ctx.get(url,new AbortController().signal,()=>{});
+ assert.equal(large.blob.size,total);
+ assert.equal(await large.blob.slice(-17).text(),'I'.repeat(17));
+ console.log('Verified background fallback bytes',large.blob.size);
  const msg={key:'abc',kind:'fileBlock',url,offset:0};
- for(const [total,reason] of [[192*1024*1024+1,/192/],[800,/Неполный/]]){
+ for(const [total,reason] of [[192*1024*1024+1,/Неполный/],[800,/Неполный/]]){
   const send=background(async()=>new Response(randomBytes(300),{headers:{'content-length':String(total)}}));
   assert.match((await send(msg)).error,reason);
  }
