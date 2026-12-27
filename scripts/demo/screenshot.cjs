@@ -1,4 +1,5 @@
 const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
 const fs=require('fs');
 const path=require('path');
 (async()=>{
@@ -20,7 +21,7 @@ const path=require('path');
   const p=/^https:\/\/demo\.example\/poster(\d)\.png$/.exec(u);if(p)return r.fulfill({contentType:'image/png',body:fs.readFileSync('demo-output/poster'+p[1]+'.png')});
   return r.abort();
  });
- await page.addInitScript(()=>{globalThis.browser={runtime:{getURL:n=>'https://demo.example/'+n,sendMessage:async m=>m.kind==='pageList'?[]:null,onMessage:{addListener(){}}}};const old=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){return old.call(this,{...o,mode:'open'});};});
+ await page.addInitScript(()=>{globalThis.browser={runtime:{getURL:n=>'https://demo.example/'+n,sendMessage:async m=>{if(m.kind==='pageList')return [];if(m.kind==='download'){(globalThis.testDownloads??=[]).push(m);return {id:globalThis.testDownloads.length};}return null;},onMessage:{addListener(){}}}};const old=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){return old.call(this,{...o,mode:'open'});};});
  await page.goto('https://demo.example/');
  await page.addScriptTag({path:'content.js'});
  await page.locator('#float').waitFor();
@@ -29,5 +30,13 @@ const path=require('path');
  await page.waitForTimeout(3000);
  console.log(await page.locator('article').count(),await page.locator('.ovd-title').allTextContents(),await page.locator('.ovd-quality').allTextContents());
  await page.locator('section[aria-label="Загрузчик видео"]').screenshot({path:'demo-output/interface-demo.png',animations:'disabled'});
+ const titles=await page.locator('.ovd-title').allTextContents();
+ for(let i=0;i<4;i++)assert.match(titles[i],new RegExp('серия\\s+'+(i+1),'i'));
+ const cards=page.locator('article');
+ for(let i=0;i<4;i++)await cards.nth(i).getByRole('button',{name:'Скачать',exact:true}).click();
+ await page.waitForFunction(()=>globalThis.testDownloads?.length===4);
+ const requests=await page.evaluate(()=>globalThis.testDownloads);
+ for(let i=0;i<4;i++)assert.equal(requests[i].filename,'Горные маршруты — Сезон 1, серия '+(i+1)+' - '+[1080,1080,720,1080][i]+'p.mp4');
+ console.log('Verified four download requests with exact episode filenames');
  await browser.close();
 })().catch(e=>{console.error(e);process.exit(1)});

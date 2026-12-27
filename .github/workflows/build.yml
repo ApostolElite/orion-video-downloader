@@ -30,6 +30,8 @@ jobs:
           node --check content.js
           node --check background.js
           node --check probe.js
+      - name: Test episode and download filenames
+        run: node tests/download-names.cjs
       - name: Read version
         id: version
         run: |
