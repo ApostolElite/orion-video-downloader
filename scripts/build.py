@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("manifest.json", "content.js", "background.js", "probe.js",
-         "popup.html", "README.txt", "LICENSE")
+         "popup.html", "icon.svg", "fonts/JetBrainsMono-Regular.woff2", "fonts/OFL.txt", "LICENSE")
 
 
 def main():
@@ -18,7 +18,7 @@ def main():
         raise ValueError(f"Invalid extension version: {version!r}")
     if manifest["manifest_version"] != 2:
         raise ValueError("This package expects manifest version 2")
-    referenced = [*manifest["background"]["scripts"],
+    referenced = [*manifest["icons"].values(), *manifest["background"]["scripts"],
                   manifest["browser_action"]["default_popup"],
                   *manifest.get("web_accessible_resources", [])]
     for script in manifest["content_scripts"]:
@@ -28,7 +28,7 @@ def main():
         raise ValueError("Manifest references files missing from package list")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    target = dist / f"OrionVideoDownloader-v{version}.zip"
+    target = dist / f"OrionVideoDownloader-Firefox-v{version}.zip"
     with ZipFile(target, "w", compression=ZIP_DEFLATED, compresslevel=9) as archive:
         for name in FILES:
             info = ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))

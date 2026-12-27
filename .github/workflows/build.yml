@@ -1,4 +1,4 @@
-name: Build extension
+name: Firefox AMO package
 
 on:
   push:
@@ -44,10 +44,14 @@ jobs:
         run: test "$GITHUB_REF_NAME" = "v$VERSION"
       - name: Build and verify ZIP
         run: python3 scripts/build.py
-      - name: Upload installable package
+      - name: Validate submission with Mozilla web-ext
+        run: |
+          unzip -q dist/*.zip -d "$RUNNER_TEMP/amo"
+          npx --yes web-ext@latest lint --source-dir "$RUNNER_TEMP/amo"
+      - name: Upload unsigned Firefox submission
         uses: actions/upload-artifact@v4
         with:
-          name: OrionVideoDownloader-v${{ steps.version.outputs.version }}
+          name: OrionVideoDownloader-Firefox-v${{ steps.version.outputs.version }}
           path: dist/*
           if-no-files-found: error
           retention-days: 30
@@ -62,12 +66,18 @@ jobs:
       - name: Install demo tools
         run: |
           npm install --no-save --no-package-lock playwright@1.51.1
-          npx playwright install --with-deps chromium
-          python3 -m venv .demo-venv && .demo-venv/bin/pip install Pillow
+          npx playwright install --with-deps firefox
+          python3 -m venv .demo-venv && .demo-venv/bin/pip install Pillow selenium
           command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-      - name: Capture actual extension with generated test media
+      - uses: browser-actions/setup-firefox@v1
+      - uses: browser-actions/setup-geckodriver@latest
+      - name: Test temporary installation in Firefox
         run: |
+          python3 scripts/build.py
           .demo-venv/bin/python scripts/demo/create.py
+          .demo-venv/bin/python tests/firefox.py
+      - name: Check four filename requests in Firefox and capture demo
+        run: |
           node scripts/demo/screenshot.cjs
       - uses: actions/upload-artifact@v4
         with:
@@ -88,7 +98,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: OrionVideoDownloader-v${{ needs.build.outputs.version }}
+          name: OrionVideoDownloader-Firefox-v${{ needs.build.outputs.version }}
           path: dist
       - uses: actions/download-artifact@v4
         with:
@@ -104,5 +114,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; leaving its assets unchanged."
           else
-            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Orion Video Downloader $tag" --generate-notes --latest
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Orion Video Downloader • Firefox $tag" --notes "Unsigned ZIP for Mozilla Add-ons submission. See FIREFOX.md for test and publication instructions." --latest=false
           fi

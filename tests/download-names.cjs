@@ -29,18 +29,19 @@ assert.equal(t.safeVideoStem(' .. '),'Видео');assert.equal(t.safeVideoStem(
 
 const event=()=>({addListener(fn){this.fn=fn;}});
 async function checkBackground(){
- const determining=event(),changed=event(),onMessage=event(),notifications=[],options=[];let seq=40,actual='',state='in_progress',suggestion;
- const browser={runtime:{id:'orion-test',onMessage},webRequest:{onHeadersReceived:event(),onCompleted:event()},tabs:{onRemoved:event(),onUpdated:event(),sendMessage:async(id,msg)=>notifications.push([id,msg])},downloads:{onDeterminingFilename:determining,onChanged:changed,
-  async download(opts){options.push(opts);const id=++seq;determining.fn({id,url:opts.url,byExtensionId:'orion-test',filename:'ep.webm'},s=>suggestion=s);return id;},
+ const changed=event(),onMessage=event(),notifications=[],options=[];let seq=40,actual='',state='in_progress';
+ const browser={runtime:{id:'orion-test',onMessage},tabs:{onRemoved:event(),onUpdated:event(),sendMessage:async(id,msg)=>notifications.push([id,msg])},downloads:{onChanged:changed,
+  async download(opts){options.push(opts);const id=++seq;return id;},
   async search(){return [{state,filename:actual}]}
  }};
  vm.runInNewContext(fs.readFileSync('background.js','utf8'),{browser,URL,TextEncoder,TextDecoder,setTimeout,clearTimeout,console});
+ await new Promise(resolve=>onMessage.fn({kind:'frameMedia',data:{ovd:1,url:'https://demo.example/ep.webm'}},{tab:{id:5},frameId:2,url:'https://demo.example/player'},resolve));
+ assert.equal(notifications[0][0],5);
+ assert.equal(notifications.pop()[1].frameUrl,'https://demo.example/player');
  const send=m=>new Promise(resolve=>onMessage.fn(m,{tab:{id:5}},resolve));
  const url='https://demo.example/ep.webm',filename='Горные маршруты — Серия 6.webm';
  assert.equal((await send({kind:'download',url,filename})).id,41);
- assert.equal(options[0].filename,filename);assert.equal(suggestion.filename,filename);
- determining.fn({id:900,url,byExtensionId:'other'},x=>assert.equal(x,undefined));
- determining.fn({id:901,url},x=>assert.equal(x,undefined));
+ assert.equal(options[0].filename,filename);
  state='complete';actual='/Downloads/ep.webm';changed.fn({id:41,state:{current:'complete'}});await new Promise(r=>setImmediate(r));
  assert.equal(notifications.length,1);assert.equal(notifications[0][1].kind,'ovdDownloadName');
  state='in_progress';assert.equal((await send({kind:'download',url,filename,saveAs:true})).id,42);assert.equal(options[1].saveAs,true);

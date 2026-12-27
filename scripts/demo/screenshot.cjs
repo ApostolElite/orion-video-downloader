@@ -1,9 +1,9 @@
-const {chromium}=require('playwright');
+const {firefox}=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('fs');
 const path=require('path');
 (async()=>{
- const browser=await chromium.launch({headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+ const browser=await firefox.launch({headless:true});
  const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,colorScheme:'dark',reducedMotion:'reduce'});
  const page=await context.newPage();
  page.on('pageerror',e=>console.log('pageerror',e.message));
@@ -14,6 +14,7 @@ const path=require('path');
   const u=r.request().url();
   if(u==='https://demo.example/')return r.fulfill({contentType:'text/html; charset=utf-8',body:markup});
   if(u==='https://demo.example/probe.js')return r.fulfill({contentType:'application/javascript',body:fs.readFileSync('probe.js')});
+  if(u.endsWith('.woff2'))return r.fulfill({contentType:'font/woff2',body:fs.readFileSync('fonts/JetBrainsMono-Regular.woff2')});
   const i=urls.indexOf(u);
   if(i>=0){const data=fs.readFileSync('demo-output/ep'+(i+1)+'.mp4'),range=r.request().headers().range;let start=0,end=data.length-1;
    if(range){const m=/bytes=(\d+)-(\d*)/.exec(range);if(m){start=+m[1];end=m[2]?Math.min(+m[2],end):end;}return r.fulfill({status:206,headers:{'content-type':'video/mp4','accept-ranges':'bytes','content-range':`bytes ${start}-${end}/${data.length}`,'access-control-allow-origin':'*'},body:data.subarray(start,end+1)});}
@@ -21,7 +22,7 @@ const path=require('path');
   const p=/^https:\/\/demo\.example\/poster(\d)\.png$/.exec(u);if(p)return r.fulfill({contentType:'image/png',body:fs.readFileSync('demo-output/poster'+p[1]+'.png')});
   return r.abort();
  });
- await page.addInitScript(()=>{globalThis.browser={runtime:{getURL:n=>'https://demo.example/'+n,sendMessage:async m=>{if(m.kind==='pageList')return [];if(m.kind==='download'){(globalThis.testDownloads??=[]).push(m);return {id:globalThis.testDownloads.length};}return null;},onMessage:{addListener(){}}}};const old=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){return old.call(this,{...o,mode:'open'});};});
+ await page.addInitScript(()=>{globalThis.browser={runtime:{getURL:n=>'https://demo.example/'+n,sendMessage:async m=>{if(m.kind==='download'){(globalThis.testDownloads??=[]).push(m);return {id:globalThis.testDownloads.length};}return null;},onMessage:{addListener(){}}}};const old=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){return old.call(this,{...o,mode:'open'});};});
  await page.goto('https://demo.example/');
  await page.addScriptTag({path:'content.js'});
  await page.locator('#float').waitFor();
