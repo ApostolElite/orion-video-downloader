@@ -71,7 +71,14 @@ jobs:
           python3 -m venv .demo-venv && .demo-venv/bin/pip install Pillow selenium
           command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - uses: browser-actions/setup-firefox@v1
-      - uses: browser-actions/setup-geckodriver@latest
+      - name: Check for preinstalled geckodriver
+        id: driver
+        run: |
+          if geckodriver --version; then echo 'installed=yes' >> "$GITHUB_OUTPUT"; fi
+      - uses: browser-actions/setup-geckodriver@78df1e66d20b8af6da82099a570868d171e5ad18
+        if: steps.driver.outputs.installed != 'yes'
+        with:
+          token: ${{ github.token }}
       - name: Test temporary installation in Firefox
         run: |
           python3 scripts/build.py
