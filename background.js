@@ -33,7 +33,20 @@ const tickets=new Map();
 // One streamed response per tab. Pull small blocks so WebKit never has to
 // serialize an entire video through runtime.sendMessage.
 const namedStreams=new Map();
-const blockSize=384*1024;
+async function encodeBlock(bytes){
+ if(typeof bytes.toBase64==='function')return bytes.toBase64();
+ if(typeof FileReader==='function'){
+   return new Promise((ok,no)=>{
+     const reader=new FileReader();
+     reader.onload=()=>ok(reader.result.split(',')[1]);
+     reader.onerror=()=>no(reader.error);
+     reader.readAsDataURL(new Blob([bytes]));
+   });
+ }
+ let str='';
+ for(let i=0;i<bytes.length;i+=16384)str+=String.fromCharCode(...bytes.subarray(i,i+16384));
+ return btoa(str);
+}
 function closeStream(job){
  if(namedStreams.get(job.tab)===job)namedStreams.delete(job.tab);
  clearTimeout(job.timer);
@@ -70,9 +83,12 @@ async function namedBlock(m,sender){
      if(!encoding||encoding==='identity')job.total=Number(response.headers.get('content-length'))||0;
      job.reader=response.body.getReader();
    }
+   const blockSize=job.offset===0?64*1024:1536*1024;
    const buf=new Uint8Array(blockSize);
    let count=0,done=false;
+   const started=Date.now();
    while(count<blockSize){
+     if(count&&Date.now()-started>350)break;
      if(!job.tail?.length){
        const chunk=await job.reader.read();
        if(chunk.done){done=true;break;}
@@ -86,9 +102,7 @@ async function namedBlock(m,sender){
    if(job.controller.signal.aborted)throw Error('Время ожидания истекло');
    job.offset+=count;
    if(job.total&&(job.offset>job.total||(done&&job.offset!==job.total)))throw Error('Неполный ответ сервера');
-   let str='';
-   for(let i=0;i<count;i+=16384)str+=String.fromCharCode(...buf.subarray(i,Math.min(count,i+16384)));
-   const result={base64:btoa(str),done,total:job.total,offset:job.offset};
+   const result={base64:await encodeBlock(buf.subarray(0,count)),done,total:job.total,offset:job.offset};
    if(done)closeStream(job);else keepStream(job);
    return result;
  }catch(e){closeStream(job);throw e;}
@@ -97,13 +111,16 @@ async function namedBlock(m,sender){
 api.runtime.onMessage.addListener((m,s,reply)=>{
  if(m.kind==='claimWriter'){
    if(s.url!==api.runtime.getURL('spool.html')){reply(false);return;}
-   const expires=tickets.get(m.ticket);
-   tickets.delete(m.ticket);reply(expires>Date.now());return;
+   const permit=tickets.get(m.ticket);
+   tickets.delete(m.ticket);
+   reply(permit&&permit.expires>Date.now()?{mediaURL:permit.mediaURL}:false);return;
  }
  if(!s.tab)return;
  if(m.kind==='writerTicket'&&!s.frameId){
    const ticket=crypto.randomUUID();
-   tickets.set(ticket,Date.now()+10000);
+   let mediaURL='';
+   try{if(m.mediaURL)mediaURL=OVDCore.http(m.mediaURL);}catch{reply(false);return;}
+   tickets.set(ticket,{expires:Date.now()+10000,mediaURL});
    setTimeout(()=>tickets.delete(ticket),10000);
    reply(ticket);return;
  }

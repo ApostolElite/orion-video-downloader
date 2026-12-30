@@ -60,6 +60,18 @@ async function test(){
  assert.ok((await send(next)).error);
  ctx.send=background(async()=>new Response(null,{status:403}));
  await assert.rejects(ctx.get(url,new AbortController().signal,()=>{}),/403/);
+ let active=0,peak=0;
+ ctx.OVDCore={ts:()=>true};
+ ctx.segment=async i=>{
+   peak=Math.max(peak,++active);
+   await new Promise(resolve=>setTimeout(resolve,i%3===0?20:2));
+   active--;return Uint8Array.of(i);
+ };
+ const written=[];
+ await ctx.saveSegments({parts:[0,1,2,3,4,5,6],ext:'ts'},new AbortController().signal,{write:b=>written.push(b[0])},()=>{},3);
+ assert.deepEqual(written,[0,1,2,3,4,5,6]);
+ assert.equal(peak,3);
+ console.log('Verified ordered HLS window',peak);
  console.log('Stream fallback, byte equality, limits, cancellation and tab isolation passed');
 }
 if(require.main===module)test().catch(e=>{console.error(e);process.exit(1)});

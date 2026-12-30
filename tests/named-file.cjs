@@ -32,7 +32,8 @@ const fs=require('node:fs');
    const old=Element.prototype.attachShadow;
    Element.prototype.attachShadow=function(o){return old.call(this,{...o,mode:'open'});};
    Object.defineProperty(navigator,'canShare',{value:({files})=>files[0] instanceof File});
-   Object.defineProperty(navigator,'share',{value:async({files})=>{globalThis.shared=files[0];}});
+   Object.defineProperty(navigator,'share',{value:async({files})=>{if(!globalThis.cancelled){globalThis.cancelled=true;throw new DOMException('Cancel','AbortError');}
+   globalThis.shared=files[0];}});
   });
   await page.goto('https://demo.example/',{waitUntil:'domcontentloaded'});
   console.log(engine.name(),'test page title',await page.title(),await page.locator('h1').textContent());
@@ -41,6 +42,8 @@ const fs=require('node:fs');
   await page.locator('article button.primary').first().click();
   await page.getByRole('button',{name:'Повторить с именем',exact:true}).click();
   await page.getByRole('button',{name:'В Файлы',exact:true}).click();
+  await page.getByText('Сохранение отменено.',{exact:false}).waitFor();
+  await page.getByRole('button',{name:'В Файлы',exact:true}).click();
   const result=await page.evaluate(async()=>({name:shared.name,type:shared.type,bytes:[...new Uint8Array(await shared.arrayBuffer())],nativeCount}));
   assert.match(result.name,/Горные маршруты.*серия 6.*\.webm$/i);
   assert.equal(result.type,'video/webm');
@@ -48,12 +51,34 @@ const fs=require('node:fs');
   assert.equal(calls,2);
   assert.deepEqual(Buffer.from(result.bytes),bytes);
   console.log(engine.name(),'Verified cross-origin failure, retry and unchanged named file:',result.name);
+  await page.getByRole('button',{name:'В Файлы',exact:true}).click();
+  assert.equal(calls,2);
+  assert.equal(page.url(),'https://demo.example/');
+  await page.locator('.ovd-menu summary').first().click();
+  await page.getByRole('button',{name:'Освободить память'}).click();
   await page.unroute('**/*');
   await page.route('**/*',r=>r.request().url()===media?r.fulfill({contentType:'video/webm',headers:{'access-control-allow-origin':'https://demo.example','access-control-allow-credentials':'true'},body:bytes}):r.abort());
   await page.locator('article button.primary').first().click();
   await page.getByRole('button',{name:'В Файлы',exact:true}).click();
   assert.equal(calls,2);
   assert.equal(await page.evaluate(()=>nativeCount),0);
+  // Simulate WebKit ignoring the download attribute and following the URL.
+  await page.evaluate(()=>{
+    const append=ShadowRoot.prototype.append;
+    ShadowRoot.prototype.append=function(...nodes){
+      append.apply(this,nodes);
+      for(const n of nodes)if(n.tagName==='IFRAME'){
+        const win=n.contentWindow;
+        win.HTMLAnchorElement.prototype.click=function(){win.location.href='about:blank#video';};
+      }
+    };
+  });
+  await page.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await page.getByText('Браузер открыл видео',{exact:false}).waitFor();
+  assert.equal(page.url(),'https://demo.example/');
+  await page.getByRole('button',{name:'В Файлы',exact:true}).click();
+  assert.equal(calls,2);
+  console.log('Verified cancelled share, repeated save and isolated navigation',engine.name());
  }finally{await browser.close();}
  }
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -10,11 +10,57 @@ async function start(event){
    await new Promise(resolve=>api.runtime.sendMessage(request,resolve));
  if(!authorized||dispose)return port.close();
  window.removeEventListener('message',start);
- let dir,writer,handle;
+ let dir,writer,handle,holdUntil=0;
  const key='video-'+Date.now()+'-'+crypto.randomUUID();
+ // Pull the stream inside the extension origin when the page cannot read
+ // a cross-origin response. The URL comes only from the one-use permit.
+ const controller=new AbortController();
+ async function fetchToDisk(){
+   let reader,bytes=0,last=0;
+   let timer=setTimeout(()=>controller.abort(),8000);
+   try{
+     const response=await fetch(authorized.mediaURL,{credentials:'include',signal:controller.signal});
+     if(response.status!==200)throw Error('HTTP '+response.status);
+     const encoding=response.headers.get('content-encoding');
+     const total=encoding&&encoding!=='identity'?0:Number(response.headers.get('content-length'))||0;
+     reader=response.body.getReader();
+     let parts=[],buffered=0;
+     while(true){
+       const {done,value}=await reader.read();
+       if(done)break;
+       clearTimeout(timer);
+       timer=setTimeout(()=>controller.abort(),22000);
+       bytes+=value.byteLength;parts.push(value);buffered+=value.byteLength;
+       if(Date.now()-last>=350){
+         port.postMessage({progress:bytes,total});last=Date.now();
+       }
+       if(buffered>=2*1024*1024){
+         await writer.write(new Blob(parts));parts=[];buffered=0;
+       }
+     }
+     if(!bytes||(total&&total!==bytes))throw Error('Неполный файл');
+     if(buffered)await writer.write(new Blob(parts));
+     await writer.close();writer=null;
+     port.postMessage({file:await handle.getFile(),bytes});
+   }catch(e){
+     if(e.name==='QuotaExceededError')throw e;
+     if(!controller.signal.aborted||writer){
+       port.postMessage({network:true,error:'Не удалось получить видео напрямую'});
+       await dispose();
+     }
+   }finally{
+     clearTimeout(timer);controller.abort();
+     await reader?.cancel().catch(()=>{});
+   }
+ }
  dispose=async()=>{
+   controller.abort();
    try{await writer?.abort();}catch{}
-   if(dir&&handle)await dir.removeEntry(key).catch(()=>{});
+   if(dir&&handle){
+     const remove=()=>dir.removeEntry(key,{recursive:true}).catch(()=>{});
+     if(Date.now()<holdUntil)setTimeout(remove,holdUntil-Date.now());
+     else await remove();
+   }
    port.close();
  };
  const fail=async e=>{
@@ -27,13 +73,21 @@ async function start(event){
    // Best effort recovery if a tab or browser exited while writing.
    for await(const name of dir.keys()){
      const match=/^video-(\d+)-/.exec(name);
-     if(match&&Date.now()-Number(match[1])>86400000)await dir.removeEntry(name).catch(()=>{});
+     if(match&&Date.now()-Number(match[1])>86400000)await dir.removeEntry(name,{recursive:true}).catch(()=>{});
    }
-   handle=await dir.getFileHandle(key,{create:true});
+   const folder=await dir.getDirectoryHandle(key,{create:true});
+   const name=event.data.name;
+   const safe=typeof name==='string'&&name.length>0&&name!=='.'&&name!=='..'&&!/[\\/\x00]/.test(name);
+   handle=await folder.getFileHandle(safe?name:'video.bin',{create:true});
    writer=await handle.createWritable();
    port.onmessage=async({data})=>{
      try{
+       if(data==='hold'){holdUntil=Date.now()+120000;return;}
        if(data==='discard'){await dispose();return;}
+       if(data==='fetch'){
+         if(!authorized.mediaURL)throw Error('No media URL');
+         return await fetchToDisk();
+       }
        if(data==='finish'){
          await writer.close();writer=null;
          port.postMessage({file:await handle.getFile()});
@@ -47,4 +101,4 @@ async function start(event){
  }catch(e){await fail(e);}
 }
 window.addEventListener('message',start);
-window.addEventListener('pagehide',()=>dispose?.());
+window.addEventListener('pagehide',event=>{if(!event.persisted)dispose?.();});
