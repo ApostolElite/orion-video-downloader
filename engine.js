@@ -221,6 +221,7 @@ function readIndex(plan,b){
    a=other?OVDCore.plan(other):null;
    if(other&&(!p.duration||!other.duration||Math.abs(other.duration-p.duration)>Math.max(2,p.duration*.005)))throw Error('Длительность дорожек отличается');
    if(a&&a.ext!==v.ext)throw Error('Разные контейнеры аудио и видео');
+   if(m.preview)for(const plan of [v,a].filter(Boolean))plan.parts.length=Math.min(3,plan.parts.length);
    }
    const count=v.parts.length+(a?.parts.length||0);
    let complete=0,active=0,parallel=width,lastReduction=-Infinity,good=0,media=false;

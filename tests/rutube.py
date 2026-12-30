@@ -45,7 +45,10 @@ def run(driver,installed,folder):
             current().find_element(By.CSS_SELECTOR,'.ovd-thumb').click()
             time.sleep(6)
             vid=current().find_element(By.CSS_SELECTOR,'.ovd-preview video')
-            print('RUTUBE preview',driver.execute_script('return [arguments[0].readyState,arguments[0].error?.code]',vid),flush=True)
+            driver.execute_script('const v=arguments[0];v.muted=true;v.play().catch(()=>{});',vid)
+            time.sleep(1)
+            print('RUTUBE preview',driver.execute_script('const v=arguments[0];return [v.readyState,v.error?.code,v.currentTime,v.videoWidth,v.videoHeight,v.getVideoPlaybackQuality()?.totalVideoFrames]',vid),flush=True)
+            print('RUTUBE preview status',current().find_element(By.CSS_SELECTOR,'.ovd-preview-buffer').text[:80],flush=True)
             current().find_element(By.CSS_SELECTOR,'.ovd-preview button').click()
             current().find_element(By.CSS_SELECTOR,'button.primary').click()
             for _ in range(60):

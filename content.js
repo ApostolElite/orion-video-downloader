@@ -324,18 +324,53 @@ function loadThumb(t){
 }
 function frameLooksUseful(image){try{const data=image.getContext('2d').getImageData(0,0,image.width,image.height).data;let total=0,n=0;for(let i=0;i<data.length;i+=256){total+=(data[i]+data[i+1]+data[i+2])/3;n++;}return total/Math.max(1,n)>=18;}catch{return true;}}
 
-function preview(u,k,a){markOwnRequest(u);const v=el('video');v.addEventListener('loadedmetadata',()=>{rememberMedia(u,v);},{once:true});const cachePlayback=()=>{if(cachedThumb(u)||!Number.isFinite(v.duration)||v.currentTime<Math.min(30,v.duration*.2)||v.seeking)return;const c=frameImage(v);if(c&&frameLooksUseful(c)){rememberThumb(u,c);thumbFailures.delete(u);}};v.addEventListener('timeupdate',cachePlayback);v.addEventListener('seeked',cachePlayback);v.controls=true;v.playsInline=true;v.preload='metadata';v.style.cssText='width:100%;max-height:240px;background:#111;border-radius:10px';const buffer=el('div');buffer.className='ovd-preview-buffer';v.ovdBuffer=buffer;let waiting=true,failed=false;function paint(){let seconds=0;try{for(let i=0;i<v.buffered.length;i++){if(v.buffered.start(i)<=v.currentTime+.2&&v.buffered.end(i)>=v.currentTime)seconds=Math.max(seconds,v.buffered.end(i)-v.currentTime);}}catch{}const text=failed?'Предпросмотр недоступен':waiting?'Подгрузка видео…':seconds>0?'В буфере '+Math.round(seconds)+' с':v.readyState>=2?'Предпросмотр готов':'Метаданные получены · нажмите Play';buffer.textContent=text;buffer.classList.toggle('busy',waiting&&!failed);}for(const name of ['loadstart','waiting','stalled','seeking'])v.addEventListener(name,()=>{waiting=true;paint();});for(const name of ['loadeddata','canplay','playing','seeked'])v.addEventListener(name,()=>{waiting=false;paint();});v.addEventListener('loadedmetadata',()=>{if(v.paused)waiting=false;paint();});for(const name of ['progress','timeupdate'])v.addEventListener(name,paint);v.addEventListener('error',()=>{failed=true;waiting=false;paint();});a.append(v,buffer);paint();
- if(k!=='DASH'){v.src=u;return;}
+async function hlsClip(u,signal){
+ const stored=manifestCache.get(u);
+ const item=stored&&Date.now()-stored.time<60000?stored:await manifest(u,signal);
+ const list=OVDCore.parse(item.text,item.url||u);
+ if(list.variants.length||list.protectedStream||!list.ended)throw Error('Нужен открытый HLS VOD');
+ const plan=OVDCore.plan(list);
+ if(plan.ext==='ts'){
+   const part=plan.parts[Math.floor(plan.parts.length*.4)];
+   const data=await segment(part,signal,12*1024*1024);
+   return OVDMux.clip(data,quality(u));
+ }
+ const cache=[{url:u,base:item.url||u,text:item.text}];
+ const audio=meta.get(u)?.audioURL;
+ if(audio){
+   const sound=await manifest(audio,signal);
+   cache.push({url:audio,base:sound.url||audio,text:sound.text});
+ }
+ const result=await OVDEngine.assemble({url:u,hls:true,cache,audio,preview:true,width:3,read:readDash},signal,()=>{});
+ return result.blob;
+}
+function preview(u,k,a){markOwnRequest(u);const v=el('video');v.addEventListener('loadedmetadata',()=>{rememberMedia(u,v);},{once:true});const cachePlayback=()=>{if(cachedThumb(u)||!Number.isFinite(v.duration)||v.currentTime<Math.min(30,v.duration*.2)||v.seeking)return;const c=frameImage(v);if(c&&frameLooksUseful(c)){rememberThumb(u,c);thumbFailures.delete(u);}};v.addEventListener('timeupdate',cachePlayback);v.addEventListener('seeked',cachePlayback);v.controls=true;v.playsInline=true;v.preload='metadata';v.style.cssText='width:100%;max-height:240px;background:#111;border-radius:10px';const buffer=el('div');buffer.className='ovd-preview-buffer';v.ovdBuffer=buffer;let waiting=true,failed=false;function paint(){let seconds=0;try{for(let i=0;i<v.buffered.length;i++){if(v.buffered.start(i)<=v.currentTime+.2&&v.buffered.end(i)>=v.currentTime)seconds=Math.max(seconds,v.buffered.end(i)-v.currentTime);}}catch{}const text=failed?'Предпросмотр недоступен':waiting?'Подгрузка видео…':seconds>0?'В буфере '+Math.round(seconds)+' с':v.readyState>=2?(v.src.startsWith('blob:')&&['DASH','HLS'].includes(k)?'Предпросмотр фрагмента':'Предпросмотр готов'):'Метаданные получены · нажмите Play';buffer.textContent=text;buffer.classList.toggle('busy',waiting&&!failed);}for(const name of ['loadstart','waiting','stalled','seeking'])v.addEventListener(name,()=>{waiting=true;paint();});for(const name of ['loadeddata','canplay','playing','seeked'])v.addEventListener(name,()=>{waiting=false;paint();});v.addEventListener('loadedmetadata',()=>{if(v.paused)waiting=false;paint();});for(const name of ['progress','timeupdate'])v.addEventListener(name,paint);v.addEventListener('error',()=>{failed=true;waiting=false;paint();});a.append(v,buffer);paint();
+ if(k!=='DASH'&&k!=='HLS'){v.src=u;return;}
  const ac=new AbortController();
  let href;
  v.ovdStop=()=>{ac.abort();if(href)URL.revokeObjectURL(href);};
- v.ovdHeight=dashHeight(u);
+ if(k==='DASH')v.ovdHeight=dashHeight(u);
  const ready=prepared.get(u)?.file;
  const display=blob=>{
    if(ac.signal.aborted)return;
    href=URL.createObjectURL(blob);v.src=href;v.preload='auto';
  };
- if(ready){display(ready);return;}
+ if(ready&&ready.type==='video/mp4'){display(ready);return;}
+ if(k==='HLS'){
+   let attempted=false;
+   const fallback=()=>{
+     if(attempted||ac.signal.aborted)return;
+     attempted=true;failed=false;waiting=true;paint();
+     hlsClip(u,ac.signal).then(blob=>{failed=false;display(blob);}).catch(e=>{
+       if(ac.signal.aborted)return;
+       v.hidden=true;buffer.textContent='Предпросмотр HLS · '+transferError(e);buffer.classList.remove('busy');
+     });
+   };
+   if(v.canPlayType('application/vnd.apple.mpegurl')){
+     v.addEventListener('error',fallback,{once:true});v.src=u;
+   }else fallback();
+   return;
+ }
  dashSource(u,ac.signal).then(dash=>OVDEngine.assemble({dash,preview:true,width:4,read:readDash},ac.signal,()=>{}))
    .then(r=>display(r.blob)).catch(e=>{
      if(ac.signal.aborted)return;

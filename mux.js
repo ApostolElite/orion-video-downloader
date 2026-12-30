@@ -155,5 +155,113 @@ globalThis.OVDMux=(()=>{
    }
    return {fragment};
  }
- return {pair,init,tsPair,program};
+ // Turn one short AVC/AAC transport segment into a self-contained MP4
+ // for browsers with no native HLS. Never rewrite the downloaded TS.
+ function clip(b,height=720){
+   const bad=()=>{throw Error('Нужен сегмент HLS с видео H.264');};
+   if(b.length>12582912)bad();
+   const streams=program(b).streams;
+   const video=streams.find(x=>x.type===27),audio=streams.find(x=>x.type===15);
+   if(!video)bad();
+   const bytes=(...a)=>Uint8Array.from(a);
+   const word=n=>bytes(n>>8,n);
+   const num=n=>bytes(n>>>24,n>>>16,n>>>8,n);
+   const ascii=s=>Uint8Array.from(s,c=>c.charCodeAt(0));
+   const zeros=n=>new Uint8Array(n);
+   const full=(name,...a)=>box(name,[num(0),...a]);
+   const stamp=(p,i)=>(p[i]&14)*536870912+p[i+1]*4194304+(p[i+2]>>1)*32768+p[i+3]*128+(p[i+4]>>1);
+   const samples=[],sounds=[],adts=[];
+   let sps,pps,packets=[],started=false;
+   function frame(){
+     if(!packets.length)return;
+     const p=join(packets);packets=[];
+     if(p.length<14||p[2]!==1||!(p[7]&128))bad();
+     const pts=stamp(p,9),dts=p[7]&64?stamp(p,14):pts;
+     let start=0,key=false,slice=false;
+     const pieces=[];
+     function unit(end){
+       if(!start||end<=start)return;
+       const n=p.subarray(start,end),kind=n[0]&31;
+       if(kind===7)sps=n;
+       else if(kind===8)pps=n;
+       else if(kind===1||kind===5||kind===6){
+         if(kind===5)key=true;
+         if(kind!==6)slice=true;
+         pieces.push(num(n.length),n);
+       }
+       if(pieces.length>2048)bad();
+     }
+     for(let i=9+p[8];i+2<p.length;i++){
+       if(p[i]||p[i+1]||p[i+2]!==1)continue;
+       unit(p[i-1]===0?i-1:i);start=i+3;i+=2;
+     }
+     unit(p.length);
+     if(key)started=true;
+     if(slice&&started)samples.push({data:join(pieces),dts,pts,key});
+     if(samples.length>2000)bad();
+   }
+   for(let i=0;i<b.length;i+=188){
+     const id=pid(b,i);
+     if(id!==video.id&&id!==audio?.id)continue;
+     let pos=payload(b,i);
+     if(pos>=i+188)continue;
+     if(b[i+1]&64){
+       if(id===video.id)frame();
+       else pos+=9+b[pos+8];
+     }
+     if(pos<i+188)(id===video.id?packets:adts).push(b.subarray(pos,i+188));
+   }
+   frame();
+   if(!samples.length||!sps||!pps||sps.length>65535||pps.length>65535)bad();
+   let rate,channels,config;
+   const sound=join(adts);
+   for(let i=0;i+7<=sound.length&&sounds.length<3000;){
+     if(sound[i]!==255||(sound[i+1]&246)!==240){i++;continue;}
+     const len=((sound[i+3]&3)<<11)+(sound[i+4]<<3)+(sound[i+5]>>5),head=sound[i+1]&1?7:9;
+     if(len<=head||i+len>sound.length)break;
+     const index=(sound[i+2]>>2)&15;
+     rate=[96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000][index];
+     channels=((sound[i+2]&1)<<2)+(sound[i+3]>>6);
+     if(!rate||rate>65535||!channels){sounds.length=0;break;}
+     config=word((((sound[i+2]>>6)+1)<<11)|(index<<7)|(channels<<3));
+     sounds.push({data:sound.subarray(i+head,i+len),delta:1024});i+=len;
+   }
+   const h=Math.min(4320,height||720),w=Math.round(h*16/9);
+   const matrix=join([num(65536),zeros(12),num(65536),zeros(12),num(1073741824)]);
+   const file=box('ftyp',[ascii('isom'),num(512),ascii('isomiso2avc1mp41')]);
+   const data=[],tracks=[];let offset=file.length+8,duration=0;
+   for(const frames of [samples,sounds]){
+     if(!frames.length)continue;
+     const v=frames===samples,id=v?1:2,scale=v?90000:rate;
+     let length=0;
+     for(const [i,f] of frames.entries()){
+       if(v)f.delta=frames[i+1]?frames[i+1].dts-f.dts:frames[i-1]?.delta||3000;
+       if(!(f.delta>0&&f.delta<=scale*3))bad();
+       length+=f.delta;
+     }
+     const ms=Math.round(length*1000/scale);
+     duration=Math.max(duration,ms);
+     const tk=box('tkhd',[num(7),zeros(8),num(id),num(0),num(ms),zeros(12),word(v?0:256),word(0),matrix,num(v?w*65536:0),num(v?h*65536:0)]);
+     const md=full('mdhd',zeros(8),num(scale),num(length),word(21956),word(0));
+     const hd=full('hdlr',num(0),ascii(v?'vide':'soun'),zeros(13));
+     const entry=v?box('avc1',[zeros(6),word(1),zeros(16),word(w),word(h),num(4718592),num(4718592),num(0),word(1),zeros(32),word(24),word(65535),
+       box('avcC',[bytes(1,sps[1],sps[2],sps[3],255,225),word(sps.length),sps,bytes(1),word(pps.length),pps])]):
+       box('mp4a',[zeros(6),word(1),zeros(8),word(channels),word(16),zeros(4),num(rate*65536),
+         full('esds',bytes(3,25,0,2,0,4,17,64,21),zeros(11),bytes(5,2),config,bytes(6,1,2))]);
+     const n=num(frames.length);
+     const tables=[full('stsd',num(1),entry),full('stts',n,...frames.flatMap(f=>[num(1),num(f.delta)]))];
+     if(v){
+       const keys=frames.flatMap((f,i)=>f.key?[num(i+1)]:[]);
+       tables.push(full('stss',num(keys.length),...keys),box('ctts',[num(1<<24),n,...frames.flatMap(f=>[num(1),num(f.pts-f.dts)])]));
+     }
+     tables.push(full('stsc',num(1),num(1),n,num(1)),full('stsz',num(0),n,...frames.map(f=>num(f.data.length))),full('stco',num(1),num(offset)));
+     for(const f of frames){data.push(f.data);offset+=f.data.length;}
+     const info=box('minf',[v?box('vmhd',[num(1),zeros(8)]):full('smhd',num(0)),
+       box('dinf',[full('dref',num(1),box('url ',[num(1)]))]),box('stbl',tables)]);
+     tracks.push(box('trak',[tk,box('mdia',[md,hd,info])]));
+   }
+   const movie=full('mvhd',zeros(8),num(1000),num(duration),num(65536),word(256),zeros(10),matrix,zeros(24),num(3));
+   return new Blob([file,box('mdat',data),box('moov',[movie,...tracks])],{type:'video/mp4'});
+ }
+ return {pair,init,tsPair,program,clip};
 })();

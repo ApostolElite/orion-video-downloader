@@ -35,4 +35,15 @@ async function check(format){
  run('ffmpeg',['-v','error','-xerror','-i',file,'-f','null','-']);
  console.log('Verified background mux',format,peak,streams.map(x=>[x.codec_name,x.start_time,x.duration]));
 }
-check('fmp4').then(()=>check('mpegts')).then(()=>fs.rmSync(dir,{recursive:true})).catch(e=>{console.error(e);process.exit(1);});
+async function testClip(){
+ run('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=320x180:r=15:d=4','-f','lavfi','-i','sine=d=4','-c:v','libx264','-g','15','-c:a','aac','-f','mpegts','test.ts'],{cwd:dir});
+ const file=path.join(dir,'clip.mp4');
+ const clip=OVDMux.clip(fs.readFileSync(path.join(dir,'test.ts')),180);
+ fs.writeFileSync(file,Buffer.from(await clip.arrayBuffer()));
+ const streams=JSON.parse(run('ffprobe',['-v','error','-show_streams','-of','json',file])).streams;
+ assert.deepEqual(streams.map(s=>s.codec_name).sort(),['aac','h264']);
+ assert.ok(streams.every(s=>Math.abs(s.duration-4)<.15));
+ run('ffmpeg',['-v','error','-xerror','-i',file,'-f','null','-']);
+ console.log('Verified HLS TS preview MP4 with sound');
+}
+testClip().then(()=>check('fmp4')).then(()=>check('mpegts')).then(()=>fs.rmSync(dir,{recursive:true})).catch(e=>{console.error(e);process.exit(1);});
