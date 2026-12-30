@@ -166,6 +166,25 @@ const fs=require('node:fs');
     URL.revokeObjectURL(url);
     return refs().slice(2).every((fn,i)=>fn===before[i+2]);
   }));
+  await yt.route('**/repeat.m3u8',r=>r.fulfill({contentType:'application/vnd.apple.mpegurl',body:'#EXTM3U\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST'}));
+  const counts=await yt.evaluate(async()=>{
+    const xhr=new XMLHttpRequest();
+    let seen=0;
+    window.addEventListener('ovd-media',e=>{if(JSON.parse(e.detail).manifest)seen++;});
+    for(let i=0;i<20;i++){xhr.open('GET','/cancelled');xhr.abort();}
+    const request=()=>new Promise((resolve,reject)=>{
+      xhr.open('GET','/repeat.m3u8');
+      xhr.onload=()=>resolve(xhr.responseText.startsWith('#EXTM3U'));
+      xhr.onerror=()=>reject(Error('XHR failed'));xhr.send();
+    });
+    const first=await request();
+    const before=seen;
+    window.dispatchEvent(new Event('ovd-disable'));
+    const second=await request();
+    return [first,before,second,seen];
+  });
+  assert.deepEqual(counts,[true,1,true,1]);
+  console.log('Verified reused XHR, native response and disabled probe',engine.name());
   console.log('Verified passive YouTube fixture and media APIs without MediaSource',engine.name());
  }finally{await browser.close();}
  }

@@ -15,7 +15,8 @@ import subprocess
 import time
 from selenium.common.exceptions import WebDriverException
 
-live = os.getenv("OVD_YOUTUBE_CHECK") == "1" or (
+matrix = os.getenv("OVD_PLAYER_CHECK") == "1" or os.getenv("GITHUB_HEAD_REF") == "qa/player-compat-164"
+live = matrix or os.getenv("OVD_YOUTUBE_CHECK") == "1" or (
     os.getenv("GITHUB_ACTIONS") and Path(".git").exists() and
     "[youtube-check]" in subprocess.check_output(["git", "log", "-1", "--format=%s"], text=True))
 
@@ -53,6 +54,9 @@ def youtube(driver, label):
 out = Path("demo-output").resolve()
 subprocess.run(["ffmpeg","-loglevel","error","-y","-i",str(out/"ep1.mp4"),"-t","2","-vf","scale=320:180","-c:v","libvpx-vp9","-threads","2",str(out/"player.webm")],check=True)
 (out/"player.html").write_text('<!doctype html><video muted playsinline loop></video>')
+if matrix:
+    import players
+    players.fixtures(out)
 links = []
 for i, height in enumerate([1080, 1080, 720, 1080], 1):
     name = f"mountain-trails-s01e0{i}-{height}p.mp4"
@@ -67,6 +71,7 @@ options.binary_location = shutil.which("firefox")
 with webdriver.Firefox(options=options, service=Service(shutil.which("geckodriver"))) as driver:
     driver.set_window_size(840, 1100)
     version = json.loads(Path("manifest.json").read_text())["version"]
+    if matrix: baseline=players.run(driver,server.server_port,"baseline")
     if live: youtube(driver,"baseline")
     for package in [Path("dist/OrionVideoDownloader.zip"), Path(f"dist/OrionVideoDownloader-Firefox-v{version}.zip")]:
         addon = driver.install_addon(str(package.resolve()), temporary=True)
@@ -94,5 +99,9 @@ with webdriver.Firefox(options=options, service=Service(shutil.which("geckodrive
         wait.until(lambda d: d.execute_script("const v=document.querySelector('video');return !v.paused && v.currentTime>0.4 && !v.error"))
         print("Verified local blob playback",package.name)
         if live and "Firefox" not in package.name: youtube(driver,"orion-zip")
+        if matrix and "Firefox" not in package.name:
+            enabled=players.run(driver,server.server_port,"installed")
+            assert all(baseline[n] and enabled[n] for n in ("VideoJS","Plyr","HlsJS","DashJS")), (baseline,enabled)
+            assert not [n for n in baseline if baseline[n] and not enabled[n]], (baseline,enabled)
         driver.uninstall_addon(addon)
 server.shutdown()
