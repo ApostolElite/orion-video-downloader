@@ -67,10 +67,19 @@ server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler,
 threading.Thread(target=server.serve_forever, daemon=True).start()
 options = webdriver.FirefoxOptions()
 options.add_argument("-headless")
+check_ru=os.getenv("OVD_RUTUBE_CHECK")=="1" or os.getenv("GITHUB_HEAD_REF")=="qa/dash-vod-165"
+if check_ru:
+    import tempfile
+    import rutube
+    saved=tempfile.TemporaryDirectory()
+    options.set_preference("browser.download.folderList",2)
+    options.set_preference("browser.download.dir",saved.name)
+    options.set_preference("browser.helperApps.neverAsk.saveToDisk","video/mp4,video/mp2t,video/webm")
 options.binary_location = shutil.which("firefox")
 with webdriver.Firefox(options=options, service=Service(shutil.which("geckodriver"))) as driver:
     driver.set_window_size(840, 1100)
     version = json.loads(Path("manifest.json").read_text())["version"]
+    if check_ru: rutube.run(driver,False,saved.name)
     if matrix: baseline=players.run(driver,server.server_port,"baseline")
     if live: youtube(driver,"baseline")
     for package in [Path("dist/OrionVideoDownloader.zip"), Path(f"dist/OrionVideoDownloader-Firefox-v{version}.zip")]:
@@ -103,5 +112,7 @@ with webdriver.Firefox(options=options, service=Service(shutil.which("geckodrive
             enabled=players.run(driver,server.server_port,"installed")
             assert all(baseline[n] and enabled[n] for n in ("VideoJS","Plyr","HlsJS","DashJS")), (baseline,enabled)
             assert not [n for n in baseline if baseline[n] and not enabled[n]], (baseline,enabled)
+        if check_ru and "Firefox" not in package.name: rutube.run(driver,True,saved.name)
         driver.uninstall_addon(addon)
 server.shutdown()
+if check_ru: saved.cleanup()
