@@ -1,7 +1,7 @@
 // Stream immediately. Only split a stable, byte-addressable representation.
 globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progress){
  const chunk=2*1024*1024;
- const limit=Math.max(1,Math.min(4,Number(width)||1));
+ const limit=Math.max(1,Math.min(16,Number(width)||1));
  const main=new AbortController(),ranges=new AbortController();
  const stop=()=>{main.abort();ranges.abort();};
  if(signal.aborted)throw Error('Отменено');
@@ -14,9 +14,11 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
    if(response.status!==200){main.abort();throw Error('HTTP '+response.status);}
    const h=response.headers,encoding=h.get('content-encoding');
    const total=encoding&&encoding!=='identity'?0:Number(h.get('content-length'))||0;
-   const tag=h.get('etag');
+   const modified=h.get('last-modified');
+   const stableDate=!h.has('etag')&&Date.parse(h.get('date'))-Date.parse(modified)>=60000;
+   const validator=stableDate?'last-modified':'etag',tag=h.get(validator);
    const split=limit>1&&Number.isSafeInteger(total)&&total>=4*chunk&&
-     h.get('accept-ranges')?.toLowerCase()==='bytes'&&/^"[^"]*"$/.test(tag||'');
+     h.get('accept-ranges')?.toLowerCase()!=='none'&&(stableDate||/^"[^"]*"$/.test(tag||''));
    reader=response.body.getReader();
    const queue=[];
    let next=chunk,parallel=false;
@@ -29,7 +31,7 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
          Range:'bytes='+start+'-'+end,'If-Range':tag
        }});
        const headers=r.headers;
-       if(r.status!==206||r.url!==response.url||headers.get('etag')!==tag||
+       if(r.status!==206||r.url!==response.url||headers.get(validator)!==tag||
           headers.get('content-range')!=='bytes '+start+'-'+end+'/'+total||
           (headers.get('content-encoding')||'identity')!=='identity')throw Error('Неверный диапазон');
        const bytes=new Uint8Array(end-start+1),rd=r.body.getReader();

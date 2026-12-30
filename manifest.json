@@ -1,17 +1,17 @@
 {
   "manifest_version": 2,
   "name": "Orion Video Downloader",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Находит видео на странице, группирует серии по качеству и сохраняет файлы с понятными названиями.",
   "permissions": [
     "*://*/*",
-    "downloads"
+    "downloads", "storage"
   ],
   "background": {
     "scripts": [
-      "background.js"
+      "ranges.js", "mux.js", "engine.js", "background.js"
     ],
-    "persistent": false
+    "persistent": true
   },
   "browser_action": {
     "default_popup": "popup.html",
@@ -30,7 +30,7 @@
         "*://*/*"
       ],
       "js": [
-        "ranges.js",
+        "mux.js", "ranges.js",
         "content.js"
       ],
       "run_at": "document_start",

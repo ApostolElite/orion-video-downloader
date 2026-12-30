@@ -1,3 +1,4 @@
+require('node:child_process').execFileSync(process.execPath,['tests/mux.cjs'],{stdio:'inherit'});
 const {firefox,webkit}=require('playwright');
 const background=require('./file-stream.cjs');
 const assert=require('node:assert/strict');
@@ -77,6 +78,36 @@ const fs=require('node:fs');
   await page.getByRole('button',{name:'В Файлы',exact:true}).click();
   assert.equal(calls,2);
   console.log('Verified cancelled share, repeated save and isolated navigation',engine.name());
+  // Switch discovery off and back on, then present split HLS as a single card.
+  const hls=await browser.newPage();
+  hls.setDefaultTimeout(10000);
+  await hls.route('**/*',r=>r.request().url()==='https://demo.example/'?
+    r.fulfill({contentType:'text/html',body:'<!doctype html><title>Fixture</title><video></video>'}):r.abort());
+  await hls.goto('https://demo.example/');
+  await hls.evaluate(()=>{
+    globalThis.browser={runtime:{getURL:n=>'https://demo.example/'+n,sendMessage:async()=>null,onMessage:{addListener(){}}},
+      storage:{local:{get:async()=>({enabled:true})},onChanged:{addListener(fn){globalThis.toggle=value=>fn({enabled:{newValue:value}},'local');}}}};
+    const original=Element.prototype.attachShadow;
+    Element.prototype.attachShadow=function(o){return original.call(this,{...o,mode:'open'});};
+  });
+  await hls.addScriptTag({path:'content.js'});
+  await hls.locator('#float').waitFor();
+  await hls.evaluate(()=>toggle(false));
+  await hls.locator('#float').waitFor({state:'detached'});
+  await hls.evaluate(()=>{
+    toggle(true);
+    function announce(name,manifest){
+      dispatchEvent(new CustomEvent('ovd-media',{detail:JSON.stringify({url:'https://demo.example/1080p/dash01/'+name+'.m3u8',type:'application/vnd.apple.mpegurl',origin:'player',manifest})}));
+    }
+    announce('media_1','#EXTM3U\n#EXTINF:954,\na.ts\n#EXT-X-ENDLIST');
+    announce('media_0','#EXTM3U\n#EXTINF:954,\nv.ts\n#EXT-X-ENDLIST');
+    announce('master','#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",URI="media_1.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1829000,RESOLUTION=1920x1080,AUDIO="sound"\nmedia_0.m3u8');
+  });
+  await hls.locator('#float').click();
+  await hls.getByText('Видео + звук',{exact:false}).first().waitFor();
+  assert.equal(await hls.locator('article').count(),1);
+  assert.match(await hls.locator('article').first().innerText(),/media_0/);
+  console.log('Verified switch and HLS audio grouping',engine.name());
  }finally{await browser.close();}
  }
 })().catch(e=>{console.error(e);process.exit(1)});

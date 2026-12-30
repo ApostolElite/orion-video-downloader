@@ -4,7 +4,7 @@
 function attrs(s){const out={};for(const m of s.matchAll(/([A-Z0-9-]+)=("[^"]*"|[^,]*)/g))out[m[1]]=m[2].replace(/^"|"$/g,'');return out;}
 function http(raw,base){const u=new URL(raw,base);if(!/^https?:$/.test(u.protocol)||u.username||u.password)throw Error('Недопустимый URL потока');u.hash='';return u.href;}
 function parse(text,base){const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(lines[0]!=='#EXTM3U')throw Error('Ответ не является HLS-плейлистом');const variants=[],audio=new Map(),segments=[];let pending=null,range=null,map=null,duration=0,ended=false,protectedStream=false,discontinuity=false,gap=false,previous=null;
-for(const line of lines.slice(1)){if(line.startsWith('#EXT-X-MEDIA:')){const a=attrs(line.slice(13));if(a.TYPE==='AUDIO'&&a.URI)audio.set(a['GROUP-ID'],true);}
+for(const line of lines.slice(1)){if(line.startsWith('#EXT-X-MEDIA:')){const a=attrs(line.slice(13));if(a.TYPE==='AUDIO'&&a.URI)if(!audio.has(a['GROUP-ID'])||a.DEFAULT==='YES')audio.set(a['GROUP-ID'],http(a.URI,base));}
 else if(line.startsWith('#EXT-X-STREAM-INF:'))pending=attrs(line.slice(18));
 else if(line.startsWith('#EXT-X-KEY:')||line.startsWith('#EXT-X-SESSION-KEY:')){if(attrs(line.slice(line.indexOf(':')+1)).METHOD!=='NONE')protectedStream=true;}
 else if(line.startsWith('#EXT-X-MAP:')){const a=attrs(line.slice(11));map={url:http(a.URI,base),range:a.BYTERANGE?makeRange(a.BYTERANGE,null):null};}
@@ -14,7 +14,7 @@ else if(line==='#EXT-X-ENDLIST')ended=true;
 else if(line==='#EXT-X-DISCONTINUITY')discontinuity=true;
 else if(line==='#EXT-X-GAP')gap=true;
 else if(!line.startsWith('#')){const url=http(line,base);if(pending){variants.push({url,height:Number(pending.RESOLUTION?.split('x')[1])||0,bitrate:Number(pending['AVERAGE-BANDWIDTH']||pending.BANDWIDTH)||0,codecs:pending.CODECS||'',audio:pending.AUDIO||''});pending=null;}else{const r=range?makeRange(range,previous?.url===url?previous.range:null):null;segments.push({url,range:r,map});previous={url,range:r};range=null;}}}
-for(const v of variants)v.externalAudio=audio.has(v.audio);
+for(const v of variants){v.audioURL=audio.get(v.audio);v.externalAudio=!!v.audioURL;}
 return {variants,segments,duration,ended,protectedStream,discontinuity,gap};}
 function makeRange(s,prev){const m=/^(\d+)(?:@(\d+))?$/.exec(s);if(!m)throw Error('Некорректный диапазон HLS');const len=Number(m[1]),start=m[2]!==undefined?Number(m[2]):prev?prev.end+1:NaN;const end=start+len-1;if(!Number.isSafeInteger(end)||!Number.isSafeInteger(start)||start<0||len<1)throw Error('Неизвестное смещение HLS');return {start,end};}
 function plan(p){if(p.protectedStream)throw Error('Зашифрованный поток не поддерживается');if(p.variants.length)throw Error('Выберите конкретное качество');if(!p.ended)throw Error('Прямой эфир пока не поддерживается');if(p.gap||p.discontinuity)throw Error('Поток с разрывами пока не поддерживается');if(!p.segments.length||p.segments.length>12000)throw Error('Недопустимое число фрагментов');const first=p.segments[0].map;const key=x=>JSON.stringify(x||null);if(p.segments.some(s=>key(s.map)!==key(first)))throw Error('Несколько init-сегментов не поддерживаются');return {parts:[...(first?[first]:[]),...p.segments],ext:first?'mp4':'ts',mime:first?'video/mp4':'video/mp2t'};}
@@ -108,7 +108,46 @@ async function namedBlock(m,sender){
  }catch(e){closeStream(job);throw e;}
  finally{job.busy=false;}
 }
+const transfersByTab=new Map();
+function dropTransfer(id){
+ const job=transfersByTab.get(id);if(!job)return;
+ transfersByTab.delete(id);job.ac.abort();clearTimeout(job.timer);
+ if(job.href)URL.revokeObjectURL(job.href);
+}
+api.tabs?.onRemoved?.addListener(id=>dropTransfer(id));
+function transferCommand(m,s,reply){
+ if(!s.tab||s.frameId>0||typeof m.key!=='string'){reply(null);return;}
+ const id=s.tab.id;
+ let job=transfersByTab.get(id);
+ if(m.kind==='runVideo'){
+   if(job&&job.key!==m.key)dropTransfer(id);
+   if(!job||job.key!==m.key){
+     job={key:m.key,ac:new AbortController(),state:{running:true}};
+     transfersByTab.set(id,job);
+     OVDEngine.assemble(m,job.ac.signal,(bytes,total,width,done,count)=>{
+       job.state={running:true,bytes,total,width,done,count};
+     }).then(({blob,ext,mime})=>{
+       if(transfersByTab.get(id)!==job)return;
+       job.blob=blob;
+       try{job.href=URL.createObjectURL(blob);}catch{}
+       job.state={ready:true,size:blob.size,ext,mime,bridge:!!job.href};
+     }).catch(e=>{job.state={error:String(e.message||e)};job.ac.abort();}).finally(()=>{
+       if(transfersByTab.get(id)===job)job.timer=setTimeout(()=>dropTransfer(id),3600000);
+     });
+   }
+ }
+ if(job?.key!==m.key){reply(null);return;}
+ if(m.kind==='dropVideo'){dropTransfer(id);reply(true);return;}
+ if(m.kind==='videoBytes'&&job.blob){
+   const i=m.offset;
+   if(!Number.isSafeInteger(i)||i<0||i>=job.blob.size){reply(null);return;}
+   job.blob.slice(i,i+1048576).arrayBuffer().then(b=>encodeBlock(new Uint8Array(b))).then(base64=>reply({base64}),()=>reply(null));
+   return true;
+ }
+ reply(job.state);
+}
 api.runtime.onMessage.addListener((m,s,reply)=>{
+ if(['runVideo','videoStatus','videoBytes','dropVideo'].includes(m.kind))return transferCommand(m,s,reply);
  if(m.kind==='browserVideo'){
    if(!s.tab||s.frameId>0||typeof m.filename!=='string'||/[\\/:\x00-\x1f]/.test(m.filename)||
       !/^[^.].*\.(mp4|mov|m4v|webm|mkv|ogv)$/i.test(m.filename)||m.filename.length>240){
@@ -126,14 +165,16 @@ api.runtime.onMessage.addListener((m,s,reply)=>{
    if(s.url!==api.runtime.getURL('spool.html')){reply(false);return;}
    const permit=tickets.get(m.ticket);
    tickets.delete(m.ticket);
-   reply(permit&&permit.expires>Date.now()?{mediaURL:permit.mediaURL}:false);return;
+   reply(permit&&permit.expires>Date.now()?{mediaURL:permit.mediaURL,blobURL:permit.blobURL}:false);return;
  }
  if(!s.tab)return;
  if(m.kind==='writerTicket'&&!s.frameId){
    const ticket=crypto.randomUUID();
    let mediaURL='';
    try{if(m.mediaURL)mediaURL=OVDCore.http(m.mediaURL);}catch{reply(false);return;}
-   tickets.set(ticket,{expires:Date.now()+10000,mediaURL});
+   const job=transfersByTab.get(s.tab.id);
+   const blobURL=m.resultKey&&job?.key===m.resultKey?job.href:null;
+   tickets.set(ticket,{expires:Date.now()+10000,mediaURL,blobURL});
    setTimeout(()=>tickets.delete(ticket),10000);
    reply(ticket);return;
  }

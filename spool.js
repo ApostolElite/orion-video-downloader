@@ -10,6 +10,14 @@ async function start(event){
    await new Promise(resolve=>api.runtime.sendMessage(request,resolve));
  if(!authorized||dispose)return port.close();
  window.removeEventListener('message',start);
+ if(authorized.blobURL){
+   try{
+     const response=await fetch(authorized.blobURL);
+     if(!response.ok)throw Error();
+     port.postMessage({result:await response.blob()});
+   }catch{port.postMessage({error:'Нет доступа к файлу'});}
+   return;
+ }
  let dir,writer,handle,holdUntil=0;
  const key='video-'+Date.now()+'-'+crypto.randomUUID();
  // Pull the stream inside the extension origin when the page cannot read
