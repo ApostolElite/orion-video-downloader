@@ -143,6 +143,30 @@ const fs=require('node:fs');
   const streams=JSON.parse(require('node:child_process').execFileSync('ffprobe',['-v','error','-show_streams','-of','json',await file.path()])).streams;
   assert.deepEqual(streams.map(s=>s.codec_type).sort(),['audio','video']);
   console.log('Verified aborted background, three interrupted audio requests and combined output',engine.name());
+  const yt=await browser.newPage();
+  let probeRequests=0;
+  await yt.route('**/*',r=>{
+    if(r.request().url().endsWith('probe.js'))probeRequests++;
+    return r.fulfill({contentType:'text/html',body:'<!doctype html><title>Player</title><video muted playsinline loop></video>'});
+  });
+  await yt.goto('https://www.youtube.com/watch?v=fixture');
+  await yt.evaluate(()=>{
+    globalThis.browser={runtime:{getURL:n=>location.origin+'/'+n,onMessage:{addListener(){}},sendMessage:async()=>null}};
+    globalThis.refs=()=>[fetch,XMLHttpRequest.prototype.open,URL.createObjectURL,Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'src').set];
+    globalThis.before=refs();
+    Object.defineProperty(window,'MediaSource',{value:undefined,configurable:true});
+  });
+  await yt.addScriptTag({path:'content.js'});
+  await yt.waitForSelector("html > div[style*='2147483647']",{state:'attached',timeout:6000});
+  assert.equal(probeRequests,0);
+  assert.ok(await yt.evaluate(()=>refs().every((fn,i)=>fn===before[i])));
+  await yt.addScriptTag({path:'probe.js'});
+  assert.ok(await yt.evaluate(()=>{
+    const url=URL.createObjectURL(new Blob(['test'],{type:'video/webm'}));
+    URL.revokeObjectURL(url);
+    return refs().slice(2).every((fn,i)=>fn===before[i+2]);
+  }));
+  console.log('Verified passive YouTube fixture and media APIs without MediaSource',engine.name());
  }finally{await browser.close();}
  }
 })().catch(e=>{console.error(e);process.exit(1)});

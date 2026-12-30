@@ -38,7 +38,7 @@ async function start(event){
          }
        }
      },(progress,total,width)=>{
-       if(Date.now()-last>=350||progress===total){
+       if(Date.now()-last>=120||progress===total){
          port.postMessage({progress,total,width});last=Date.now();
        }
      });

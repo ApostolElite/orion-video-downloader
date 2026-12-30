@@ -50,18 +50,33 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
    // Keep the queued payload bounded even at the highest setting.
    const block=total>=256*1024*1024?4*1024*1024:chunk;
    const queue=[];
+   // Report received bytes across all partial requests, not just blocks
+   // already written in order. A retried prefix is counted only once.
+   let downloaded=0,lastReport=0;
+   function record(delta,n){
+     downloaded+=delta;
+     const now=Date.now();
+     if(!lastReport||now-lastReport>=80){
+       lastReport=now;
+       progress(total?Math.min(downloaded,total-1):downloaded,total,n);
+     }
+   }
    let next=chunk,parallel=false,confirmed=false;
    async function range(start,end,probe=false){
+     let high=0;
+     function advanced(pos){
+       if(pos>high){record(pos-high,limit);high=pos;}
+     }
      for(let attempt=0;;attempt++){
        if(signal.aborted||ranges.signal.aborted)return {error:Error('Отменено')};
-       const result=await readRange(start,end);
+       const result=await readRange(start,end,advanced);
        if(!result.error||probe||attempt>=3||signal.aborted||ranges.signal.aborted||
           /Неверный диапазон/.test(result.error.message))return result;
        pressure();
        await new Promise(resolve=>setTimeout(resolve,250*2**attempt));
      }
    }
-   async function readRange(start,end){
+   async function readRange(start,end,advanced){
      const ac=new AbortController(),cancel=()=>ac.abort();
      ranges.signal.addEventListener('abort',cancel,{once:true});
      let finished=false,timeout=setTimeout(cancel,20000);
@@ -85,7 +100,7 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
          clearTimeout(timeout);timeout=setTimeout(cancel,35000);
          const {done,value}=await rd.read();
          if(done)break;
-         bytes.set(value,pos);pos+=value.length;
+         bytes.set(value,pos);pos+=value.length;advanced(pos);
        }
        if(pos!==bytes.length)throw Error('Неполный блок');
        finished=true;return {bytes};
@@ -105,7 +120,8 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
    }
    async function append(data,n){
      if(signal.aborted)throw Error('Отменено');
-     await write(data);received+=data.length;progress(received,total,n);
+     if(!parallel)record(data.length,n);
+     await write(data);received+=data.length;
    }
    tick();
    while(true){
@@ -122,7 +138,7 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
          fill();await append(probe.bytes,limit);
          break;
        }
-       confirmed=false;ranges.abort();queue.length=0;
+       confirmed=false;ranges.abort();queue.length=0;downloaded=received;
        if(cut<value.length)await append(value.subarray(cut),1);
      }else await append(value,confirmed?limit:1);
    }
@@ -136,6 +152,7 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
      recovered();fill();await append(part.bytes,limit);
    }
    if(signal.aborted||!received||(total&&received!==total))throw Error('Неполный файл');
+   progress(received,total,parallel?limit:1);
    return received;
  }finally{
    clearTimeout(timer);stop();signal.removeEventListener('abort',stop);

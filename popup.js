@@ -14,3 +14,14 @@ control.onchange=async()=>{
  try{await storage('set',{enabled:control.checked});display(control.checked);}
  catch{display(!control.checked);status.textContent='Не удалось изменить настройку';}
 };
+const direct=document.querySelector('#native');
+storage('get','nativeVideo').then(r=>{
+ direct.checked=r.nativeVideo===true;
+ direct.disabled=false;
+}).catch(()=>{direct.disabled=true;});
+direct.onchange=async()=>{
+ direct.disabled=true;
+ try{await storage('set',{nativeVideo:direct.checked});}
+ catch{direct.checked=!direct.checked;status.textContent='Не удалось изменить настройку';}
+ finally{direct.disabled=false;}
+};

@@ -62,6 +62,21 @@ async function test(){
  ctx.send=background(async()=>new Response(null,{status:403}));
  await assert.rejects(ctx.get(url,new AbortController().signal,()=>{}),/403/);
  let active=0,peak=0;
+ const doc=ctx.document=new EventTarget();
+ doc.hidden=true;
+ const ctl=new AbortController();
+ let callsWhileHidden=0;
+ ctx.send=async()=>{callsWhileHidden++;return 'ready';};
+ const pending=ctx.jobMessage({kind:'videoStatus'},ctl.signal,500);
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(callsWhileHidden,0);
+ doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));
+ assert.equal(await pending,'ready');
+ doc.hidden=true;
+ const blocked=ctx.foreground(ctl.signal);
+ ctl.abort();await assert.rejects(blocked,/Отменено/);
+ delete ctx.document;
+ console.log('Verified hidden tab handoff and cancellation');
  ctx.OVDCore={ts:()=>true};
  ctx.segment=async i=>{
    peak=Math.max(peak,++active);
@@ -109,15 +124,20 @@ async function rangesTest(){
  try{
    for(const test of ['single','turbo','retry','ignore','weak','changed','abort']){
      mode=test;peak=0;calls=0;
-     const out=[],ac=new AbortController(),start=Date.now();
+     const reports=[],out=[],ac=new AbortController(),start=Date.now();
      const run=globalThis.ovdTransfer('http://127.0.0.1:'+server.address().port,'include',ac.signal,test==='single'?1:4,
-       b=>out.push(b),(n,total,width)=>{if(test==='abort'&&width>1)ac.abort();});
+       b=>out.push(b),(n,total,width)=>{reports.push(n);if(test==='abort'&&width>1)ac.abort();});
      if(test==='abort')await assert.rejects(run);
      else{
        assert.equal(await run,data.length);
        assert.ok(Buffer.concat(out).equals(data));
      }
      console.log(test,Date.now()-start,'ms, peak ranges',peak,'requests',calls);
+     if(test==='turbo'||test==='retry'){
+       assert.deepEqual(reports,[...reports].sort((a,b)=>a-b));
+       assert.equal(reports.at(-1),data.length);
+       assert.ok(reports.some(n=>n>0&&n<data.length&&n%2097152));
+     }
      if(test==='turbo')assert.equal(peak,4);
      if(test==='retry'){assert.equal(broken,1);assert.equal(calls,10);}
      if(['single','weak'].includes(test))assert.equal(calls,1);

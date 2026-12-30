@@ -7,7 +7,7 @@ globalThis.OVDEngine=(()=>{
      if(signal.aborted)cancel();else signal.addEventListener('abort',cancel,{once:true});
    });
  }
- async function get(part,signal,limit=24*1024*1024,onRetry=()=>{}){
+ async function get(part,signal,limit=24*1024*1024,onRetry=()=>{},onRead=()=>{}){
    const {url,range}=part;
    for(let attempt=0;attempt<5;attempt++){
      if(signal.aborted)throw Error('Отменено');
@@ -29,7 +29,7 @@ globalThis.OVDEngine=(()=>{
          clearTimeout(timer);timer=setTimeout(expire,35000);
          const {done,value}=await rd.read();if(done){finished=true;break;}
          size+=value.length;if(size>limit)throw Error('Слишком большой сегмент');
-         blocks.push(value);
+         blocks.push(value);onRead(size);
        }
        if(!size||expected&&expected!==size)throw Error('Неполный сегмент');
        const data=new Uint8Array(size);
@@ -104,10 +104,16 @@ globalThis.OVDEngine=(()=>{
      while(active<parallel&&waiting.length){
        active++;
        const {part,resolve}=waiting.shift();
-       get(part,signal,undefined,slowDown).then(({data})=>{
+       let high=0;
+       get(part,signal,undefined,slowDown,size=>{
+         if(size<=high||signal.aborted)return;
+         bytes+=size-high;high=size;
+         if('map' in part)media=true;
+         notify(bytes,0,parallel,complete,count,media);
+       }).then(({data})=>{
          if(parallel<width&&++good>=Math.max(3,parallel)){good=0;parallel++;}
          if('map' in part)media=true;
-         bytes+=data.length;complete++;notify(bytes,0,parallel,complete,count,media);
+         complete++;notify(bytes,0,parallel,complete,count,media);
          resolve({data});
        },error=>resolve({error})).finally(()=>{active--;pump();});
      }

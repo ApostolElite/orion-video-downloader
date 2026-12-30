@@ -1,4 +1,44 @@
-"""Install both ZIPs in temporary Firefox. Use local synthetic media only."""
+"""Install both ZIPs in temporary Firefox. Optionally compare public YouTube playback."""
+import os
+import subprocess
+import time
+from selenium.common.exceptions import WebDriverException
+
+live = os.getenv("OVD_YOUTUBE_CHECK") == "1" or (
+    os.getenv("GITHUB_ACTIONS") and Path(".git").exists() and
+    "[youtube-check]" in subprocess.check_output(["git", "log", "-1", "--format=%s"], text=True))
+
+def youtube(driver, label):
+    driver.set_page_load_timeout(25)
+    try:
+        try:
+            driver.get("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+        except WebDriverException:
+            pass
+        last = None
+        for i in range(16):
+            time.sleep(1)
+            state = driver.execute_script("""
+              const p=document.querySelector('#movie_player'),v=p?.querySelector('video');
+              if(v?.paused && v.readyState>=1){v.muted=true;v.play().catch(()=>{});}
+              return {title:document.title, time:v?.currentTime, ready:v?.readyState,
+                error:v?.error?.code,ad:p?.classList.contains('ad-showing'),
+                host:!!document.querySelector("html > div[style*='2147483647']"),
+                message:(document.querySelector('.ytp-error-content-wrap,#error-screen,ytd-enforcement-message-view-model')?.innerText||'').slice(0,160)};
+            """)
+            now=state.get('time') or 0
+            if last is not None and not state.get('ad') and now>last+0.3 and now-last<3:
+                print("YT_CHECK",label,"playing",last,state)
+                break
+            last=None if state.get('ad') else now
+        else:
+            print("YT_CHECK",label,"unconfirmed",state)
+    except WebDriverException as e:
+        print("YT_CHECK",label,type(e).__name__)
+    finally:
+        driver.set_page_load_timeout(120)
+        driver.get('about:blank')
+
 import shutil
 import json
 import threading
@@ -25,6 +65,7 @@ options.binary_location = shutil.which("firefox")
 with webdriver.Firefox(options=options, service=Service(shutil.which("geckodriver"))) as driver:
     driver.set_window_size(840, 1100)
     version = json.loads(Path("manifest.json").read_text())["version"]
+    if live: youtube(driver,"baseline")
     for package in [Path("dist/OrionVideoDownloader.zip"), Path(f"dist/OrionVideoDownloader-Firefox-v{version}.zip")]:
         addon = driver.install_addon(str(package.resolve()), temporary=True)
         assert addon
@@ -40,5 +81,6 @@ with webdriver.Firefox(options=options, service=Service(shutil.which("geckodrive
             "return document.elementFromPoint(innerWidth-210,innerHeight-245)===arguments[0]", host))
         print("Panel opened", host.rect)
         driver.get("about:blank")
+        if live and "Firefox" not in package.name: youtube(driver,"orion-zip")
         driver.uninstall_addon(addon)
 server.shutdown()
