@@ -1,4 +1,15 @@
 """Install both ZIPs in temporary Firefox. Optionally compare public YouTube playback."""
+import shutil
+import json
+import threading
+from functools import partial
+from pathlib import Path
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.firefox.service import Service
+
 import os
 import subprocess
 import time
@@ -39,18 +50,9 @@ def youtube(driver, label):
         driver.set_page_load_timeout(120)
         driver.get('about:blank')
 
-import shutil
-import json
-import threading
-from functools import partial
-from pathlib import Path
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.firefox.service import Service
-
 out = Path("demo-output").resolve()
+subprocess.run(["ffmpeg","-loglevel","error","-y","-i",str(out/"ep1.mp4"),"-t","2","-vf","scale=320:180","-c:v","libvpx-vp9","-threads","2",str(out/"player.webm")],check=True)
+(out/"player.html").write_text('<!doctype html><video muted playsinline loop></video>')
 links = []
 for i, height in enumerate([1080, 1080, 720, 1080], 1):
     name = f"mountain-trails-s01e0{i}-{height}p.mp4"
@@ -81,6 +83,16 @@ with webdriver.Firefox(options=options, service=Service(shutil.which("geckodrive
             "return document.elementFromPoint(innerWidth-210,innerHeight-245)===arguments[0]", host))
         print("Panel opened", host.rect)
         driver.get("about:blank")
+        driver.get(f"http://127.0.0.1:{server.server_port}/player.html")
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "html > div[style*='2147483647']"))
+        driver.execute_script("""
+          const v=document.querySelector('video');
+          fetch('player.webm').then(r=>r.blob()).then(blob=>{
+            v.src=URL.createObjectURL(blob);v.muted=true;v.play();
+          });
+        """)
+        wait.until(lambda d: d.execute_script("const v=document.querySelector('video');return !v.paused && v.currentTime>0.4 && !v.error"))
+        print("Verified local blob playback",package.name)
         if live and "Firefox" not in package.name: youtube(driver,"orion-zip")
         driver.uninstall_addon(addon)
 server.shutdown()
