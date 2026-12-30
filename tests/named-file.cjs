@@ -1,4 +1,7 @@
-require('node:child_process').execFileSync(process.execPath,['tests/mux.cjs'],{stdio:'inherit'});
+const pathUtil=require('node:path');
+const mediaDir=require('node:fs').mkdtempSync(pathUtil.join(require('node:os').tmpdir(),'ovd-recovery-'));
+process.on('exit',()=>require('node:fs').rmSync(mediaDir,{recursive:true,force:true}));
+require('node:child_process').execFileSync(process.execPath,['tests/mux.cjs'],{stdio:'inherit',env:{...process.env,OVD_FIXTURE:mediaDir}});
 const {firefox,webkit}=require('playwright');
 const background=require('./file-stream.cjs');
 const assert=require('node:assert/strict');
@@ -90,6 +93,8 @@ const fs=require('node:fs');
     const original=Element.prototype.attachShadow;
     Element.prototype.attachShadow=function(o){return original.call(this,{...o,mode:'open'});};
   });
+  await hls.addScriptTag({path:'mux.js'});
+  await hls.addScriptTag({path:'engine.js'});
   await hls.addScriptTag({path:'content.js'});
   await hls.locator('#float').waitFor();
   await hls.evaluate(()=>toggle(false));
@@ -108,6 +113,24 @@ const fs=require('node:fs');
   assert.equal(await hls.locator('article').count(),1);
   assert.match(await hls.locator('article').first().innerText(),/media_0/);
   console.log('Verified switch and HLS audio grouping',engine.name());
+  await hls.route('**/dash01/*',r=>r.fulfill({path:pathUtil.join(mediaDir,pathUtil.basename(new URL(r.request().url()).pathname))}));
+  await hls.evaluate(()=>{
+    browser.runtime.sendMessage=async m=>m.kind==='runVideo'?{error:'Fetch is aborted',network:true}:null;
+    const original=window.fetch;
+    globalThis.retries=0;
+    window.fetch=(url,options)=>{
+      if(String(url).endsWith('media_10.m4s')&&++globalThis.retries<=3)return Promise.reject(new DOMException('Fetch is aborted','AbortError'));
+      return original.call(window,url,options);
+    };
+  });
+  await hls.getByRole('button',{name:'Скачать с именем',exact:true}).click();
+  const ready=hls.getByRole('button',{name:'Сохранить',exact:true});
+  await ready.waitFor();
+  assert.equal(await hls.evaluate(()=>globalThis.retries),4);
+  const [file]=await Promise.all([hls.waitForEvent('download'),ready.click()]);
+  const streams=JSON.parse(require('node:child_process').execFileSync('ffprobe',['-v','error','-show_streams','-of','json',await file.path()])).streams;
+  assert.deepEqual(streams.map(s=>s.codec_type).sort(),['audio','video']);
+  console.log('Verified aborted background, three interrupted audio requests and combined output',engine.name());
  }finally{await browser.close();}
  }
 })().catch(e=>{console.error(e);process.exit(1)});

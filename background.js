@@ -131,7 +131,7 @@ function transferCommand(m,s,reply){
        job.blob=blob;
        try{job.href=URL.createObjectURL(blob);}catch{}
        job.state={ready:true,size:blob.size,ext,mime,bridge:!!job.href};
-     }).catch(e=>{job.state={error:String(e.message||e)};job.ac.abort();}).finally(()=>{
+     }).catch(e=>{job.state={error:String(e.message||e),network:!!e.network||e.name==='AbortError'||/abort|cancelled|interrupted/i.test(e.message)};job.ac.abort();}).finally(()=>{
        if(transfersByTab.get(id)===job)job.timer=setTimeout(()=>dropTransfer(id),3600000);
      });
    }

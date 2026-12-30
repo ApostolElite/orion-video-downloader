@@ -1,12 +1,21 @@
 // Download in the extension document. A hidden tab need not schedule requests.
 globalThis.OVDEngine=(()=>{
- async function get(part,signal,limit=24*1024*1024){
+ function pause(ms,signal){
+   return new Promise((ok,no)=>{
+     const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);ok();},ms);
+     function cancel(){clearTimeout(timer);no(Error('Отменено'));}
+     if(signal.aborted)cancel();else signal.addEventListener('abort',cancel,{once:true});
+   });
+ }
+ async function get(part,signal,limit=24*1024*1024,onRetry=()=>{}){
    const {url,range}=part;
-   for(let attempt=0;attempt<3;attempt++){
+   for(let attempt=0;attempt<5;attempt++){
      if(signal.aborted)throw Error('Отменено');
      const ac=new AbortController(),abort=()=>ac.abort();
      signal.addEventListener('abort',abort,{once:true});
-     let timer=setTimeout(abort,12000);
+     let finished=false,timedOut=false;
+     const expire=()=>{timedOut=true;abort();};
+     let timer=setTimeout(expire,20000);
      try{
        const r=await fetch(OVDCore.http(url),{credentials:'include',signal:ac.signal,
          headers:range?{Range:'bytes='+range.start+'-'+range.end}:{}});
@@ -17,8 +26,8 @@ globalThis.OVDEngine=(()=>{
        const rd=r.body.getReader(),blocks=[];
        let size=0;
        while(true){
-         clearTimeout(timer);timer=setTimeout(abort,20000);
-         const {done,value}=await rd.read();if(done)break;
+         clearTimeout(timer);timer=setTimeout(expire,35000);
+         const {done,value}=await rd.read();if(done){finished=true;break;}
          size+=value.length;if(size>limit)throw Error('Слишком большой сегмент');
          blocks.push(value);
        }
@@ -27,9 +36,17 @@ globalThis.OVDEngine=(()=>{
        let pos=0;for(const b of blocks){data.set(b,pos);pos+=b.length;}
        return {data,url:r.url||url};
      }catch(e){
-       if(signal.aborted||attempt===2||/^HTTP 40[134]/.test(e.message))throw e;
-       await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)));
-     }finally{clearTimeout(timer);abort();signal.removeEventListener('abort',abort);}
+       if(signal.aborted)throw Error('Отменено');
+       const interrupted=timedOut||e.name==='AbortError'||/abort|interrupted|cancelled/i.test(e.message);
+       const temporary=interrupted||e.name==='TypeError'||/^(Load failed|NetworkError|HTTP (408|429|5\d\d)|Неполный сегмент)/i.test(e.message);
+       if(!temporary||attempt>=(interrupted?4:2)){
+         if(!temporary&&!/^HTTP 40[13]/.test(e.message))throw e;
+         const error=Error(timedOut?'Сервер долго не передаёт данные':interrupted?'Соединение прервано':e.message);
+         error.network=true;throw error;
+       }
+       onRetry(attempt+1);
+     }finally{clearTimeout(timer);if(!finished)abort();signal.removeEventListener('abort',abort);}
+     await pause(250*2**attempt,signal);
    }
  }
  async function playlist(url,signal){
@@ -37,6 +54,13 @@ globalThis.OVDEngine=(()=>{
    return OVDCore.parse(new TextDecoder().decode(r.data),r.url);
  }
  async function assemble(m,signal,notify){
+   const controller=new AbortController(),cancel=()=>controller.abort();
+   if(signal.aborted)throw Error('Отменено');
+   signal.addEventListener('abort',cancel,{once:true});
+   try{return await run(m,controller.signal,notify);}
+   finally{signal.removeEventListener('abort',cancel);cancel();}
+ }
+ async function run(m,signal,notify){
    const width=Math.min(16,Math.max(1,Math.floor(+m.width)||4));
    let bytes=0;
    const parts=[];
@@ -59,14 +83,23 @@ globalThis.OVDEngine=(()=>{
    if(other&&(!p.duration||!other.duration||Math.abs(other.duration-p.duration)>Math.max(2,p.duration*.005)))throw Error('Длительность дорожек отличается');
    if(a&&a.ext!==v.ext)throw Error('Разные контейнеры аудио и видео');
    const count=v.parts.length+(a?.parts.length||0);
-   let complete=0,active=0;
+   let complete=0,active=0,parallel=width,lastReduction=-Infinity;
+   function slowDown(){
+     const now=Date.now();
+     if(now-lastReduction<500)return;
+     parallel=Math.max(1,Math.floor(parallel/2));lastReduction=now;
+   }
    const waiting=[];
    function pump(){
-     while(active<width&&waiting.length){
+     if(signal.aborted){
+       for(const entry of waiting.splice(0))entry.resolve({error:Error('Отменено')});
+       return;
+     }
+     while(active<parallel&&waiting.length){
        active++;
        const {part,resolve}=waiting.shift();
-       get(part,signal).then(({data})=>{
-         bytes+=data.length;complete++;notify(bytes,0,width,complete,count);
+       get(part,signal,undefined,slowDown).then(({data})=>{
+         bytes+=data.length;complete++;notify(bytes,0,parallel,complete,count);
          resolve({data});
        },error=>resolve({error})).finally(()=>{active--;pump();});
      }

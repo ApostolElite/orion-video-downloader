@@ -82,7 +82,7 @@ async function rangesTest(){
  require('../ranges.js');
  const http=require('node:http');
  const data=randomBytes(16*1024*1024+57);
- let active=0,peak=0,mode='',calls=0,parts=0;
+ let active=0,peak=0,mode='',calls=0,parts=0,broken=0;
  const server=http.createServer((req,res)=>{
    active++;calls++;if(req.headers.range)parts++;peak=Math.max(parts,peak);
    let pos=0,end=data.length-1;
@@ -99,6 +99,7 @@ async function rangesTest(){
    res.flushHeaders();
    const timer=setInterval(()=>{
      const next=Math.min(end+1,pos+128*1024);
+     if(mode==='retry'&&range&&pos===4*1048576+131072&&!broken){broken++;res.destroy();return;}
      res.write(data.subarray(pos,next));pos=next;
      if(pos>end){clearInterval(timer);res.end();}
    },4);
@@ -106,7 +107,7 @@ async function rangesTest(){
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  try{
-   for(const test of ['single','turbo','ignore','weak','changed','abort']){
+   for(const test of ['single','turbo','retry','ignore','weak','changed','abort']){
      mode=test;peak=0;calls=0;
      const out=[],ac=new AbortController(),start=Date.now();
      const run=globalThis.ovdTransfer('http://127.0.0.1:'+server.address().port,'include',ac.signal,test==='single'?1:4,
@@ -118,6 +119,7 @@ async function rangesTest(){
      }
      console.log(test,Date.now()-start,'ms, peak ranges',peak,'requests',calls);
      if(test==='turbo')assert.equal(peak,4);
+     if(test==='retry'){assert.equal(broken,1);assert.equal(calls,10);}
      if(['single','weak'].includes(test))assert.equal(calls,1);
      if(['changed','ignore'].includes(test))assert.equal(calls,2);
      await new Promise(r=>setTimeout(r,60));

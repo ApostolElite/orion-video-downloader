@@ -1,7 +1,7 @@
 // Stream immediately. Only split a stable, byte-addressable representation.
 globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progress){
  const chunk=2*1024*1024;
- const limit=Math.max(1,Math.min(16,Number(width)||1));
+ let limit=Math.max(1,Math.min(16,Number(width)||1));
  const main=new AbortController(),ranges=new AbortController();
  const stop=()=>{main.abort();ranges.abort();};
  if(signal.aborted)throw Error('Отменено');
@@ -9,7 +9,7 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
  let timer,reader,received=0;
  const tick=(ms=30000)=>{clearTimeout(timer);timer=setTimeout(()=>main.abort(),ms);};
  try{
-   tick(8000);
+   tick(20000);
    const response=await fetch(url,{credentials,signal:main.signal});
    if(response.status!==200){main.abort();throw Error('HTTP '+response.status);}
    const h=response.headers,encoding=h.get('content-encoding');
@@ -22,30 +22,41 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
    reader=response.body.getReader();
    const queue=[];
    let next=chunk,parallel=false;
-   async function range(start,end){
+   async function range(start,end,probe=false){
+     for(let attempt=0;;attempt++){
+       if(signal.aborted||ranges.signal.aborted)return {error:Error('Отменено')};
+       const result=await readRange(start,end);
+       if(!result.error||probe||attempt>=3||signal.aborted||ranges.signal.aborted||
+          /Неверный диапазон/.test(result.error.message))return result;
+       limit=Math.max(1,Math.floor(limit/2));
+       await new Promise(resolve=>setTimeout(resolve,250*2**attempt));
+     }
+   }
+   async function readRange(start,end){
      const ac=new AbortController(),cancel=()=>ac.abort();
      ranges.signal.addEventListener('abort',cancel,{once:true});
-     let timeout=setTimeout(cancel,10000);
+     let finished=false,timeout=setTimeout(cancel,20000);
      try{
        const r=await fetch(url,{credentials,signal:ac.signal,headers:{
          Range:'bytes='+start+'-'+end,'If-Range':tag
        }});
        const headers=r.headers;
+       if([408,429,500,502,503,504].includes(r.status))throw Error('HTTP '+r.status);
        if(r.status!==206||r.url!==response.url||headers.get(validator)!==tag||
           headers.get('content-range')!=='bytes '+start+'-'+end+'/'+total||
           (headers.get('content-encoding')||'identity')!=='identity')throw Error('Неверный диапазон');
        const bytes=new Uint8Array(end-start+1),rd=r.body.getReader();
        let pos=0;
        while(true){
-         clearTimeout(timeout);timeout=setTimeout(cancel,20000);
+         clearTimeout(timeout);timeout=setTimeout(cancel,35000);
          const {done,value}=await rd.read();
          if(done)break;
          bytes.set(value,pos);pos+=value.length;
        }
        if(pos!==bytes.length)throw Error('Неполный блок');
-       return {bytes};
+       finished=true;return {bytes};
      }catch(error){return {error};}
-     finally{clearTimeout(timeout);cancel();ranges.signal.removeEventListener('abort',cancel);}
+     finally{clearTimeout(timeout);if(!finished)cancel();ranges.signal.removeEventListener('abort',cancel);}
    }
    function fill(){
      while(queue.length<limit&&next<total&&!ranges.signal.aborted){
@@ -54,7 +65,7 @@ globalThis.ovdTransfer=async function(url,credentials,signal,width,write,progres
      }
    }
    // Keep the original stream until a second request proves ranges work.
-   if(split){queue.push(range(next,next+chunk-1));next+=chunk;}
+   if(split){queue.push(range(next,next+chunk-1,true));next+=chunk;}
    async function append(data,n){
      if(signal.aborted)throw Error('Отменено');
      await write(data);received+=data.length;progress(received,total,n);

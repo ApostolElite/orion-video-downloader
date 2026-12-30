@@ -8,6 +8,9 @@ const request=(kind,id=8)=>new Promise(resolve=>listener({kind,key:'job',hls:tru
 async function check(format){
  const mp4=format==='fmp4';
  run('ffmpeg',['-loglevel','error','-f','lavfi','-i','testsrc2=s=160x90:r=15:d=12','-f','lavfi','-i','sine=d=12','-map','0:v','-map','1:a','-c:v','libx264','-g','15','-c:a','aac','-f','hls','-hls_list_size','0','-hls_segment_type',format,'-hls_time','1','-var_stream_map','v:0,agroup:sound a:0,agroup:sound,default:yes','-master_pl_name','master.m3u8','media_%v.m3u8'],{cwd:dir});
+ if(mp4&&process.env.OVD_FIXTURE){
+   for(const name of fs.readdirSync(dir))if(/\.(mp4|m4s|m3u8)$/.test(name))fs.copyFileSync(path.join(dir,name),path.join(process.env.OVD_FIXTURE,name));
+ }
  let active=0,peak=0;
  global.fetch=async u=>{
    active++;peak=Math.max(active,peak);
