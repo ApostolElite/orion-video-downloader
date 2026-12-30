@@ -250,7 +250,7 @@ function scheduleAnalysis(){if(analysisTimer!==null)return;analysisTimer=setTime
 function analysisScope(){
  const parents=new Set([...meta.values()].map(m=>m.parent).filter(Boolean));
  const entries=[...found].filter(([u,k])=>(!onlyPlayer||isPlayer(u))&&k!=='Фрагмент'&&!parents.has(u)&&!meta.get(u)?.audioOnly);
- const plan=qualityPlan(entries,filter);return {entries,plan,selected:new Set(plan.visible.map(([u])=>u)),parents};
+ const plan=qualityPlan(entries,filter,true);return {entries,plan,selected:new Set(plan.visible.map(([u])=>u)),parents};
 }
 function analysisAllowed(u,k,scope){
  if(meta.get(u)?.audioOnly)return false;
@@ -946,7 +946,30 @@ function sourceHeights(u){const h=quality(u);const values=meta.get(u)?.qualities
 function episodeSortKey(title){const f=episodeFacts(title);const ep=resolveNumber(f,'episode');const season=resolveNumber(f,'season');return {episode:ep??Infinity,season:ep==null?Infinity:(season??1)};}
 function sortVideoEntries(entries,mode){const rows=entries.map((entry,index)=>{const u=entry[0];return {entry,index,...episodeSortKey(videoName(u)),height:mode==='all'?(sourceHeights(u)[0]||0):0,bitrate:meta.get(u)?.bitrate||0};});return rows.sort((a,b)=>b.height-a.height||a.season-b.season||a.episode-b.episode||b.bitrate-a.bitrate||a.index-b.index).map(x=>x.entry);}
 function episodeGroup(u){const title=videoName(u);const {episode,season}=episodeSortKey(title);if(!Number.isFinite(episode))return null;const core=title.normalize('NFKC').toLowerCase().replace(/\s*[—–-]\s*(?:сезон|серия).*$/i,'').replace(/\s*\([^)]*\)\s*$/,'').replace(/\s+/g,' ').trim();return (sourceFamily(u)||core)+'|'+season+'|'+episode;}
-function qualityPlan(entries,mode){const counts=new Map();for(const [u] of entries){const hs=sourceHeights(u);for(const h of hs.length?hs:[0])counts.set(h,(counts.get(h)||0)+1);}const heights=[...counts.keys()].sort((a,b)=>b-a);const best=heights.find(h=>h>0);const effective=mode==='maxquality'?(best===undefined?'all':String(best)):mode;let selected;if(mode==='auto'||mode==='complete'){const groups=new Map();for(const [u] of entries){const key=episodeGroup(u);if(key===null)continue;const h=sourceHeights(u)[0]||0;groups.set(key,Math.max(groups.get(key)||0,h));}selected=entries.filter(([u])=>{const key=episodeGroup(u),h=sourceHeights(u)[0]||0;return key===null?true:h===(groups.get(key)||0);});}else selected=entries.filter(([u])=>effective==='all'||(effective==='0'?sourceHeights(u).length===0:sourceHeights(u).includes(Number(effective))));const visible=sortVideoEntries(selected,effective);return {counts,heights,best,effective,visible};}
+// A RUTUBE watch page may expose several signed playlists for the same
+// player. Keep alternatives in the quality menu and scope the default card
+// to the active recording only after matching an inspected VOD duration.
+function rutubeBest(entries){
+ if(!/(^|\.)rutube\.ru$/i.test(location.hostname)||!location.pathname.startsWith('/video/'))return null;
+ const streams=entries.filter(([u,k])=>k==='HLS'&&!meta.get(u)?.protected&&quality(u));
+ const players=Array.from(document.querySelectorAll('video')).filter(v=>Number.isFinite(v.duration)&&v.duration>0&&v.readyState);
+ const current=players.find(v=>!v.paused)||players[0];
+ if(!current)return null;
+ const match=streams.filter(([u])=>Math.abs(meta.get(u)?.duration-current.duration)<.8);
+ if(!match.length)return null;
+ return match.sort(([a],[b])=>quality(b)-quality(a)||(meta.get(b)?.bitrate||0)-(meta.get(a)?.bitrate||0))[0];
+}
+function qualityPlan(entries,mode,analysis=false){const counts=new Map();for(const [u] of entries){const hs=sourceHeights(u);for(const h of hs.length?hs:[0])counts.set(h,(counts.get(h)||0)+1);}const heights=[...counts.keys()].sort((a,b)=>b-a);const best=heights.find(h=>h>0);const effective=mode==='maxquality'?(best===undefined?'all':String(best)):mode;let selected;if(mode==='auto'||mode==='complete'){const groups=new Map();for(const [u] of entries){const key=episodeGroup(u);if(key===null)continue;const h=sourceHeights(u)[0]||0;groups.set(key,Math.max(groups.get(key)||0,h));}selected=entries.filter(([u])=>{const key=episodeGroup(u),h=sourceHeights(u)[0]||0;return key===null?true:h===(groups.get(key)||0);});}else selected=entries.filter(([u])=>effective==='all'||(effective==='0'?sourceHeights(u).length===0:sourceHeights(u).includes(Number(effective))));if((mode==='auto'||mode==='complete')&&/(^|\.)rutube\.ru$/i.test(location.hostname)){
+   const top=new Map();
+   for(const [url] of entries){
+     const key=meta.get(url)?.parent;
+     if(key)top.set(key,Math.max(top.get(key)||0,quality(url)));
+   }
+   selected=selected.filter(([url])=>!meta.get(url)?.parent||quality(url)===top.get(meta.get(url).parent));
+   const main=!analysis&&rutubeBest(entries);
+   if(main)selected=[main];
+ }
+ const visible=sortVideoEntries(selected,effective);return {counts,heights,best,effective,visible};}
 function syncQualityMenu(sel,plan,total){const opts=[['complete','Лучшее для каждой серии'],['maxquality','Только максимум'+(plan.best?' '+plan.best+'p':'')],['all','Все качества ('+total+')'],...plan.heights.map(h=>[String(h),(h?h+'p':'Неизвестно')+' ('+plan.counts.get(h)+')'])];if(!opts.some(x=>x[0]===filter))opts.push([filter,(filter==='0'?'Неизвестно':filter+'p')+' (0)']);const key=JSON.stringify(opts);if(sel.dataset.options!==key){sel.replaceChildren(...opts.map(([v,t])=>{const o=el('option',t);o.value=v;return o;}));sel.dataset.options=key;}sel.value=filter;}
 function iconUI(name,size=20){const paths={download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',close:'M6 6l12 12M18 6 6 18',settings:'M4 7h16M4 17h16M9 4v6M15 14v6',refresh:'M20 11a8 8 0 1 0-2 6M20 4v7h-7',more:'M5 12h.01M12 12h.01M19 12h.01',copy:'M8 8h12v12H8zM16 8V4H4v12h4',link:'M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2M14 11a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2',film:'M3 4h18v16H3zM7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4',check:'M5 12l4 4L19 6',share:'M12 16V3m-5 5 5-5 5 5M5 12H3v9h18v-9h-2',edit:'M4 20l5-1L20 8l-5-5L4 14z',stop:'M7 7h10v10H7z'};const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('width',size);s.setAttribute('height',size);s.setAttribute('aria-hidden','true');const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d',paths[name]||paths.film);p.setAttribute('stroke','currentColor');p.setAttribute('stroke-width',name==='more'?'3':'1.8');p.setAttribute('stroke-linecap','round');p.setAttribute('stroke-linejoin','round');p.setAttribute('fill','none');s.append(p);return s;}
 let uiToast,uiSummary,uiActivity,uiTask,uiFloat,uiSettings,uiRefresh,toastTimer,uiFilter;
