@@ -124,8 +124,8 @@ function transferCommand(m,s,reply){
    if(!job||job.key!==m.key){
      job={key:m.key,ac:new AbortController(),state:{running:true}};
      transfersByTab.set(id,job);
-     OVDEngine.assemble(m,job.ac.signal,(bytes,total,width,done,count)=>{
-       job.state={running:true,bytes,total,width,done,count};
+     OVDEngine.assemble(m,job.ac.signal,(bytes,total,width,done,count,media)=>{
+       job.state={running:true,bytes,total,width,done,count,media};
      }).then(({blob,ext,mime})=>{
        if(transfersByTab.get(id)!==job)return;
        job.blob=blob;

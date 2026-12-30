@@ -75,7 +75,7 @@ async function test(){
  console.log('Verified ordered HLS window',peak);
  console.log('Stream fallback, byte equality, limits, cancellation and tab isolation passed');
 }
-if(require.main===module)test().then(rangesTest).catch(e=>{console.error(e);process.exit(1)});
+if(require.main===module)test().then(rangesTest).then(directStartup).catch(e=>{console.error(e);process.exit(1)});
 
 // Exercise the actual HTTP client against a local, per-connection throttled server.
 async function rangesTest(){
@@ -126,4 +126,47 @@ async function rangesTest(){
      assert.equal(active,0);
    }
  }finally{server.closeAllConnections();server.close();}
+}
+async function directStartup(){
+ const saved=global.fetch;
+ const data=randomBytes(28*1048576+271);
+ const chunk=2097152;
+ const url='https://media.example/ep.webm';
+ for(const mode of ['background','cors','changed','small']){
+   let active=0,peak=0,calls=0;
+   const source=mode==='small'?data.subarray(0,821):data;
+   global.fetch=async (u,opts)=>{
+     const range=opts.headers?.Range;
+     if(!calls&&mode!=='cors')assert.equal(range,'bytes=0-2097151');
+     calls++;
+     const headers={'accept-ranges':'bytes','last-modified':'Fri, 23 Oct 2026 09:37:38 GMT'};
+     if(mode!=='cors')headers.etag='"file"';
+     let start=0,end=source.length-1;
+     if(range){
+       [,start,end]=range.match(/bytes=(\d+)-(\d+)/).map(Number);
+       end=Math.min(end,source.length-1);
+       headers['content-range']='bytes '+start+'-'+end+'/'+source.length;
+       if(start&&mode==='changed')headers.etag='"changed"';
+       if(start&&mode!=='cors')assert.equal(opts.headers['If-Range'],'"file"');
+       if(mode==='cors')assert.equal(Object.keys(opts.headers).length,1);
+     }
+     active++;peak=Math.max(active,peak);
+     await new Promise(r=>setTimeout(r,10));active--;
+     headers['content-length']=String(end-start+1);
+     const response=new Response(source.subarray(start,end+1),{status:range?206:200,headers});
+     if(mode==='cors')Object.defineProperty(response,'type',{value:'cors'});
+     return response;
+   };
+   const parts=[];
+   const run=ovdTransfer(url,'omit',new AbortController().signal,12,b=>parts.push(b),()=>{},mode!=='cors');
+   if(mode==='changed')await assert.rejects(run,/диапазон/);
+   else{
+     assert.equal(await run,source.length);
+     assert.ok(Buffer.concat(parts).equals(source));
+     if(mode!=='small')assert.ok(peak>=10);
+     assert.equal(calls,Math.ceil(source.length/chunk));
+   }
+   console.log('Verified direct startup',mode,peak,calls);
+ }
+ global.fetch=saved;
 }

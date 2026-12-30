@@ -63,8 +63,20 @@ const fs=require('node:fs');
   await page.getByRole('button',{name:'Освободить память'}).click();
   await page.unroute('**/*');
   await page.route('**/*',r=>r.request().url()===media?r.fulfill({contentType:'video/webm',headers:{'access-control-allow-origin':'https://demo.example','access-control-allow-credentials':'true'},body:bytes}):r.abort());
+  await page.evaluate(()=>{
+    const send=browser.runtime.sendMessage;
+    browser.runtime.sendMessage=async m=>{
+      if(m.kind==='runVideo'||m.kind==='videoStatus')return {running:true};
+      if(m.kind==='dropVideo'){globalThis.stalledStopped=true;return true;}
+      return send(m);
+    };
+  });
+  const began=Date.now();
   await page.locator('article button.primary').first().click();
   await page.getByRole('button',{name:'В Файлы',exact:true}).click();
+  assert.ok(await page.evaluate(()=>globalThis.stalledStopped));
+  assert.ok(Date.now()-began<6000);
+  console.log('Verified stalled background switch',engine.name(),Date.now()-began,'ms');
   assert.equal(calls,2);
   assert.equal(await page.evaluate(()=>nativeCount),0);
   // Simulate WebKit ignoring the download attribute and following the URL.

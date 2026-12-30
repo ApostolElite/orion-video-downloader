@@ -310,7 +310,7 @@ setInterval(()=>{if(!document.hidden)requestScan(Date.now()-lastFull>=safetyScan
 function relayFrame(data){send({kind:'frameMedia',data}).catch(()=>{});}
 function acceptFrame(e){if(!ovdEnabled)return;if(e.data?.ovd===1&&typeof e.data.url==='string'&&/^(https?:|blob:)/i.test(e.data.url)&&e.data.url.length<12000){const frame={src:e.frameUrl};if(frame&&frame.src){meta.set(e.data.url,{...meta.get(e.data.url),episodeFrame:mediaKey(frame.src)});for(const f of titleEvidence.get(mediaKey(frame.src))||[])rememberFact(e.data.url,f);for(const f of urlFacts(frame.src,9))rememberFact(e.data.url,f);}setName(e.data.url,e.data.name,2);if(Array.isArray(e.data.titleFacts))for(const f of e.data.titleFacts.slice(0,80)){if(f&&typeof f==='object')rememberFact(e.data.url,{title:cleanName(f.title),season:Number.isInteger(f.season)?f.season:undefined,episode:Number.isInteger(f.episode)?f.episode:undefined,rank:Math.min(10,Number(f.rank)||1),kind:f.kind==='frame-page'?'frame-page':'frame',role:f.role==='series'?'series':undefined});}if(e.data.details){const old=meta.get(e.data.url)||{},d=e.data.details;meta.set(e.data.url,{...old,...d,height:d.height||old.height||0,duration:d.duration||old.duration||0});}if(e.data.poster)posters.set(e.data.url,e.data.poster);add(e.data.url,e.data.type,e.data.force,e.data.origin);render();}}
 function el(tag,txt){const e=document.createElement(tag);if(txt)e.textContent=txt;return e;}function btn(txt,fn){const b=el('button',txt);b.onclick=async()=>{try{await fn();}catch(e){notice(String(e.message||e));}};return b;}
-function send(m){return new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Расширение не ответило')),30000),ok=v=>{clearTimeout(timeout);resolve(v);},no=e=>{clearTimeout(timeout);reject(e);};try{if(globalThis.browser){Promise.resolve(api.runtime.sendMessage(m)).then(ok,no);}else api.runtime.sendMessage(m,r=>api.runtime.lastError?no(Error(api.runtime.lastError.message)):ok(r));}catch(e){no(e);}});}
+function send(m,deadline=30000){return new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Расширение не ответило')),deadline),ok=v=>{clearTimeout(timeout);resolve(v);},no=e=>{clearTimeout(timeout);reject(e);};try{if(globalThis.browser){Promise.resolve(api.runtime.sendMessage(m)).then(ok,no);}else api.runtime.sendMessage(m,r=>api.runtime.lastError?no(Error(api.runtime.lastError.message)):ok(r));}catch(e){no(e);}});}
 function quality(u){const m=meta.get(u)||{};return (m.width&&m.height)||urlHeight(u)||m.height||0;}
 let activeInspections=0;const attempts=new Map(),jobs=new Map(),prepared=new Map(),transfers=new Map();
 async function bounded(r,max,signal,onProgress){if(!r.ok)throw Error('HTTP '+r.status);if(!r.body?.getReader)throw Error('Потоковое чтение недоступно');const rd=r.body.getReader(),parts=[];let n=0;try{while(true){if(signal?.aborted)throw Error('Отменено');const {done,value}=await rd.read();if(done)break;n+=value.length;if(n>max)throw Error('Лимит памяти превышен');parts.push(value);onProgress?.(n);}}finally{await rd.cancel().catch(()=>{});}return new Blob(parts);}
@@ -356,7 +356,11 @@ function transferError(e){
  return e?.name==='AbortError'||/fetch is aborted|operation was aborted|request was aborted/i.test(message)?
    'Браузер прервал запрос. Повторите загрузку.':message;
 }
-async function inspect(u){if(inspected.has(u)||activeInspections>=parallel()||(attempts.get(u)||0)>Date.now())return;inspected.add(u);activeInspections++;const begin=Date.now();let ok=false;try{const cached=manifestCache.get(u);const {text:t,url:base}=cached&&Date.now()-cached.time<60000?(fastStats.reused++,cached):(fastStats.manifests++,await manifest(u));if(/<MPD[\s>]/i.test(t)){const doc=new DOMParser().parseFromString(t,'application/xml');ok=true;const heights=[...new Set([...doc.getElementsByTagNameNS('*','Representation')].map(x=>Number(x.getAttribute('height'))).filter(Boolean))].sort((a,b)=>b-a);meta.set(u,{...meta.get(u),qualities:heights});messages.set(u,'DASH: '+(heights.map(h=>h+'p').join(', ')||'разрешения не указаны')+'. Сборка не поддерживается.');return;}const p=OVDCore.parse(t,base);ok=true;meta.set(u,{...meta.get(u),duration:p.duration||meta.get(u)?.duration||0,protected:p.protectedStream||meta.get(u)?.protected});registerTracks(p,u);if(!p.variants.length)await identifyTrack(u,p);if(p.protectedStream)messages.set(u,'Зашифрованный поток не поддерживается');else if(!p.variants.length)messages.delete(u);}catch(e){inspected.delete(u);attempts.set(u,Date.now()+30000);messages.set(u,'Плейлист: '+transferError(e));}finally{feedback(Date.now()-begin,ok);activeInspections--;scheduleRender();scheduleAnalysis();}}
+async function inspect(u){if(inspected.has(u)||activeInspections>=parallel()||(attempts.get(u)||0)>Date.now())return;inspected.add(u);activeInspections++;const begin=Date.now();let ok=false;try{const cached=manifestCache.get(u);const {text:t,url:base}=cached&&Date.now()-cached.time<60000?(fastStats.reused++,cached):(fastStats.manifests++,await manifest(u));if(/<MPD[\s>]/i.test(t)){const doc=new DOMParser().parseFromString(t,'application/xml');ok=true;const heights=[...new Set([...doc.getElementsByTagNameNS('*','Representation')].map(x=>Number(x.getAttribute('height'))).filter(Boolean))].sort((a,b)=>b-a);meta.set(u,{...meta.get(u),qualities:heights});messages.set(u,'DASH: '+(heights.map(h=>h+'p').join(', ')||'разрешения не указаны')+'. Сборка не поддерживается.');return;}const p=OVDCore.parse(t,base);ok=true;
+if(p.ended&&t.length<262144){
+ if(manifestCache.size>=48)manifestCache.delete(manifestCache.keys().next().value);
+ manifestCache.set(u,{text:t,url:base,time:Date.now()});
+}meta.set(u,{...meta.get(u),duration:p.duration||meta.get(u)?.duration||0,protected:p.protectedStream||meta.get(u)?.protected});registerTracks(p,u);if(!p.variants.length)await identifyTrack(u,p);if(p.protectedStream)messages.set(u,'Зашифрованный поток не поддерживается');else if(!p.variants.length)messages.delete(u);}catch(e){inspected.delete(u);attempts.set(u,Date.now()+30000);messages.set(u,'Плейлист: '+transferError(e));}finally{feedback(Date.now()-begin,ok);activeInspections--;scheduleRender();scheduleAnalysis();}}
 function report(u,t){messages.set(u,t);render();}
 function stage(u,b,ext,mime,release){
  if(!b.size)throw Error('Пустой файл');
@@ -607,21 +611,80 @@ async function saveSegments(plan,signal,sink,progress,limit){
    }
  }finally{stop();signal.removeEventListener('abort',stop);}
 }
-async function backgroundVideo(u,k,signal){
+// Give the background a head start. A stalled extension request must not
+// block a working CDN request from the page. Only the winner keeps reading.
+async function startDirect(u,signal){
+ if(!/^https?:/i.test(u))return null;
+ const bg=new AbortController(),page=new AbortController();
+ let timer,chosen=false,failed=0;
+ const stop=()=>{clearTimeout(timer);bg.abort();page.abort();};
+ if(signal.aborted)throw Error('Отменено');
+ signal.addEventListener('abort',stop,{once:true});
+ try{
+   const winner=await new Promise((resolve,reject)=>{
+     const abort=()=>reject(Error('Отменено'));
+     signal.addEventListener('abort',abort,{once:true});
+     let launched=false;
+     function choose(controller,task){
+       if(chosen||signal.aborted||controller.signal.aborted)return;
+       chosen=true;clearTimeout(timer);signal.removeEventListener('abort',abort);
+       (controller===bg?page:bg).abort();
+       resolve(task);
+     }
+     function watch(controller,task){
+       task.then(result=>{
+         if(chosen){if(controller.signal.aborted)result?.release?.();return;}
+         if(result)choose(controller,task);
+         else miss(controller);
+       },error=>{
+         if(chosen||signal.aborted)return;
+         if(error.storage)choose(controller,task);else miss(controller);
+       });
+     }
+     function miss(controller){
+       if(++failed===2){signal.removeEventListener('abort',abort);resolve(null);}
+       else if(controller===bg)launch();
+     }
+     function launch(){
+       if(launched||chosen||signal.aborted)return;
+       launched=true;
+       const credentials=new URL(u).origin===location.origin?'include':'omit';
+       const task=namedPage(u,page.signal,(bytes,total,width)=>{
+         if(page.signal.aborted)return;
+         choose(page,task);
+         transferProgress(u,{bytes,total,width,route:'Вкладка'});
+       },credentials,filename(u));
+       watch(page,task);
+     }
+     timer=setTimeout(launch,900);
+     const job=backgroundVideo(u,'Видео',bg.signal,()=>choose(bg,job));
+     watch(bg,job);
+   });
+   return winner;
+ }finally{signal.removeEventListener('abort',stop);stop();}
+}
+async function backgroundVideo(u,k,signal,onStart=()=>{}){
  if(!/^https?:/i.test(u))return null;
  const key=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
  const cancel=()=>send({kind:'dropVideo',key}).catch(()=>{});
  signal.addEventListener('abort',cancel,{once:true});
  let started=false;
  try{
-   const info=meta.get(u);
-   let state=await send({kind:'runVideo',key,url:u,hls:k==='HLS',audio:info?.audioURL,width:transferWidth()});
+   const info=meta.get(u),start=Date.now();
+   const cache=[];
+   if(k==='HLS')for(const url of [u,info?.audioURL]){
+     const item=manifestCache.get(url);
+     if(item&&start-item.time<60000&&item.text.length<262144&&item.text.includes('#EXT-X-ENDLIST'))cache.push({url,base:item.url,text:item.text});
+   }
+   let state=await send({kind:'runVideo',key,url:u,hls:k==='HLS',cache,audio:info?.audioURL,width:transferWidth()},3500);
    if(!state)return null;
    started=true;
    while(state?.running&&!signal.aborted){
-     if(state.bytes)transferProgress(u,state);
-     await new Promise(resolve=>setTimeout(resolve,300));
-     if(!signal.aborted)state=await send({kind:'videoStatus',key});
+     if(state.bytes){onStart();transferProgress(u,{...state,route:'Фон'});}
+     if(!state.bytes&&k!=='HLS'&&Date.now()-start>8500)return null;
+     if(k==='HLS'&&!state.media&&!document.hidden&&Date.now()-start>4500)return null;
+     await new Promise(resolve=>setTimeout(resolve,state.bytes?300:120));
+     if(!signal.aborted)state=await send({kind:'videoStatus',key},state.bytes?30000:3500);
    }
    if(signal.aborted)throw Error('Отменено');
    if(!state)return null;
@@ -629,6 +692,7 @@ async function backgroundVideo(u,k,signal){
      if(state.error&&!state.network&&!/^(Load failed|Failed to fetch|NetworkError|HTTP 40[13]|fetch failed|Fetch is aborted)/i.test(state.error))throw Error(state.error);
      return null;
    }
+   onStart();
    let blob;
    if(state.bridge){
      const writer=await diskWriter(null,filename(u,state.ext),key);
@@ -649,7 +713,7 @@ async function backgroundVideo(u,k,signal){
    }
    if(!blob.size||blob.size!==state.size)throw Error('Неполный файл');
    return {blob,ext:state.ext,mime:state.mime};
- }catch(e){if(signal.aborted||started)throw e;return null;}
+ }catch(e){if(!started)cancel();if(signal.aborted||started&&e.message!=='Расширение не ответило')throw e;return null;}
  finally{signal.removeEventListener('abort',cancel);if(started)cancel();}
 }
 async function download(u,k){
@@ -668,14 +732,14 @@ async function download(u,k){
    if(meta.get(u)?.protected)throw Error('Зашифрованный поток не поддерживается');
    if(k==='DASH')throw Error('Сборка DASH пока не поддерживается');
    let ext,mime;
-   result=await backgroundVideo(u,k,ac.signal);
+   result=k==='HLS'?await backgroundVideo(u,k,ac.signal):await startDirect(u,ac.signal);
    if(k==='HLS'&&result){ext=result.ext;mime=result.mime;}
    else if(k==='HLS'&&globalThis.OVDEngine){
      transfers.set(u,{text:'Повтор через вкладку…',start:Date.now()});
      const label=Array.from(list.querySelectorAll('article')).find(a=>a.dataset.url===u)?.querySelector('.ovd-progress');
      if(label)label.textContent='Повтор через вкладку…';
-     result=await OVDEngine.assemble({url:u,hls:true,audio:meta.get(u)?.audioURL,width:Math.min(3,transferWidth())},
-       ac.signal,(bytes,total,width,done,count)=>transferProgress(u,{bytes,total,width,done,count}));
+     result=await OVDEngine.assemble({url:u,hls:true,audio:meta.get(u)?.audioURL,width:transferWidth()},
+       ac.signal,(bytes,total,width,done,count)=>transferProgress(u,{bytes,total,width,done,count,route:'Вкладка'}));
      ext=result.ext;mime=result.mime;
    }else if(k==='HLS'){
      if(meta.get(u)?.externalAudio)throw Error('Нет доступа к дорожкам из фона');
@@ -736,7 +800,7 @@ function transferProgress(u,p){
  const rate=!reset&&prev.rate?prev.rate*.55+sample*.45:sample;
  const speed=now-start>=400&&rate>0?' · '+humanBytes(rate)+'/с':'';
  const text=p.copying?'Передача · '+Math.floor(100*p.bytes/p.total)+'%':p.total&&p.bytes===p.total?'Сохранение · '+humanBytes(p.bytes):
-   (p.total?Math.floor(100*p.bytes/p.total)+'% · ':p.count?p.done+'/'+p.count+' · ':'')+humanBytes(p.bytes)+speed+(p.width>1?' · до '+p.width+'×':p.width===1?' · 1 поток':'');
+   (p.total?Math.floor(100*p.bytes/p.total)+'% · ':p.count?p.done+'/'+p.count+' · ':'')+humanBytes(p.bytes)+speed+(p.width>1?' · до '+p.width+'×':p.width===1?' · 1 поток':'')+(p.route?' · '+p.route:'');
  transfers.set(u,{updated:now,start,text,bytes:p.bytes,rate});
  const label=Array.from(list.querySelectorAll('article')).find(a=>a.dataset.url===u)?.querySelector('.ovd-progress');
  if(label)label.textContent=text;
@@ -798,7 +862,7 @@ header{position:sticky;top:0;z-index:4;background:var(--header);border-bottom:1p
 .ovd-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.ovd-progress{flex:1;font-size:12px;font-variant-numeric:tabular-nums;line-height:1.2}.ovd-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:8px;padding:5px 10px;min-height:44px;font-size:14px;font-weight:600;line-height:1.2}.ovd-action.primary{background:var(--primary);color:var(--on);flex:1;box-shadow:inset 0 1px 0 #ffffff12}.ovd-action.primary:active{filter:brightness(.9)}.ovd-action.secondary{background:var(--soft);color:var(--text);flex:1}.ovd-menu{flex:none;position:relative}.ovd-menu summary{list-style:none;background:var(--soft);color:var(--muted);border-radius:8px;width:44px;height:44px;display:grid;place-items:center}.ovd-menu summary::-webkit-details-marker{display:none}.ovd-menu[open]{flex:1 0 100%}.ovd-menu[open] summary{margin-left:auto;background:var(--quality);color:var(--qtext)}.ovd-menu-items{display:grid;gap:3px;margin-top:3px;animation:reveal .18s ease-out}.ovd-menu-items button{justify-content:flex-start}.ovd-preview{display:grid;gap:3px}.ovd-preview-buffer{font-size:12px;color:var(--muted)}.ovd-message{background:var(--soft);border-radius:5px;padding:4px}.ovd-empty{display:grid;place-items:center;text-align:center;gap:6px;padding:20px 10px;color:var(--muted)}.ovd-empty strong{color:var(--text)}.ovd-empty p{max-width:260px;font-size:14px}.ovd-task{margin:3px;padding:5px;border:1px solid var(--line);border-radius:8px;background:var(--card);display:grid;gap:4px}.ovd-toast{position:sticky;bottom:4px;z-index:5;margin:4px;padding:7px 9px;border-radius:8px;background:var(--text);color:var(--card);font-size:13px;box-shadow:0 3px 15px #0003;animation:reveal .18s ease-out}.ovd-diagnostics{margin:0 8px 4px;color:var(--muted);font-size:11px}.ovd-diagnostics summary{padding:6px 0}.ovd-diagnostics small{font-size:11px}
 @keyframes pulse{50%{opacity:.35}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes shimmer{to{background-position:-230% 0}}@keyframes panelIn{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}@keyframes floatIn{from{opacity:0;transform:scale(.95)}to{opacity:1;transform:none}}@keyframes cardIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}@keyframes frameIn{from{opacity:.25}to{opacity:1}}@keyframes reveal{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}@media(prefers-color-scheme:dark){:host{--bg:#17191e;--card:#17191e;--text:#f2f3f5;--muted:#a9b0bc;--line:#30343c;--soft:#262a33;--primary:#4659cb;--quality:#2b345c;--qtext:#c7d2ff;--accent:#99a9ff;--good:#68c49a;--shadow:0 12px 45px #0009,0 1px 5px #0005;--header:#17191e;--hover:#343a45}}@media(max-width:350px){.ovd-info .ovd-actions .primary svg{display:none}.ovd-info .ovd-actions{gap:2px}.ovd-info .ovd-actions .primary{font-size:14px}}@media(max-height:500px){header.settings-open{position:relative;max-height:none;overflow:visible}}
-`));panel=el('section');panel.hidden=true;panel.setAttribute('aria-label','Загрузчик видео');const head=el('header'),headRow=el('div');headRow.className='ovd-head';const logo=el('div');logo.className='ovd-logo';logo.append(brandIcon(34));const title=el('div');title.className='ovd-heading';uiSummary=el('small','Поиск видео…');title.append(el('strong','Найденные видео'),uiSummary);headRow.append(logo,title,iconAction('Настройки','settings',()=>{uiSettings.hidden=!uiSettings.hidden;head.classList.toggle('settings-open',!uiSettings.hidden);head.querySelector('[aria-label="Настройки"]').setAttribute('aria-expanded',String(!uiSettings.hidden));}),iconAction('Закрыть','close',closePanel));const controls=el('div');controls.className='ovd-controls';uiFilter=el('select');uiFilter.setAttribute('aria-label','Фильтр качества');uiFilter.onchange=()=>{filter=uiFilter.value;render();scheduleAnalysis();};uiRefresh=iconAction('Повторить поиск','refresh',()=>{lastDeep=0;fullScan=true;attempts.clear();metadataChecks.clear();thumbFailures.clear();for(const t of thumbs.values())if(!cachedThumb(t.u))t.done=false;configCache.clear();manifestCache.clear();inspected.clear();seenResources.clear();scan();notice('Поиск обновлён');});controls.append(uiFilter,uiRefresh);uiActivity=el('div','Поиск…');uiActivity.className='ovd-activity';uiActivity.setAttribute('role','status');uiSettings=el('div');uiSettings.className='ovd-settings';uiSettings.hidden=true;const mode=el('label');const check=el('input');check.type='checkbox';try{onlyPlayer=localStorage.getItem('ovd-only-player-v08')!=='false';}catch{}check.checked=onlyPlayer;check.onchange=()=>{onlyPlayer=check.checked;try{localStorage.setItem('ovd-only-player-v08',String(onlyPlayer));}catch{}scheduleAnalysis();render();};mode.append(check,el('span','Только из плеера и его серий'));const powerSelect=el('select');for(const [v,t] of [['eco','Экономный · 1 поток'],['normal','Обычный · 4 потока'],['high','Быстрый · 8 потоков'],['turbo','Турбо · 12 потоков'],['extreme','Экстремальный · 16 потоков'],['adaptive','Адаптивный · до 8 потоков'],['max','Максимум · 16 потоков']]){const o=el('option',t);o.value=v;powerSelect.append(o);}powerSelect.value=power;powerSelect.onchange=()=>{power=powerSelect.value;try{localStorage.setItem('ovd-power-v084',power);}catch{}lastDeep=0;metadataChecks.clear();scan();pumpThumbs();};const powerLabel=el('label','Производительность');powerLabel.append(powerSelect);uiSettings.append(mode,powerLabel,action('Сбросить позицию кнопки','refresh',()=>{for(const k of ['left','top'])host.style.removeProperty(k);host.style.setProperty('right','12px','important');host.style.setProperty('bottom','calc(80px + env(safe-area-inset-bottom))','important');try{localStorage.removeItem('ovd-position-v08');}catch{}notice('Позиция сброшена');},'secondary'));head.append(headRow,controls,uiActivity,uiSettings);list=el('div');list.className='ovd-list';uiTask=el('div');uiTask.className='ovd-task';uiTask.hidden=true;status=el('small');const diag=el('details');diag.className='ovd-diagnostics';diag.append(el('summary','Диагностика поиска'),status,el('small','Версия 1.6.1'));uiToast=el('div');uiToast.className='ovd-toast';uiToast.hidden=true;uiToast.setAttribute('role','status');panel.append(head,uiTask,list,diag,uiToast);let fontRequested=false;const floating=btn('',()=>{if(!fontRequested){
+`));panel=el('section');panel.hidden=true;panel.setAttribute('aria-label','Загрузчик видео');const head=el('header'),headRow=el('div');headRow.className='ovd-head';const logo=el('div');logo.className='ovd-logo';logo.append(brandIcon(34));const title=el('div');title.className='ovd-heading';uiSummary=el('small','Поиск видео…');title.append(el('strong','Найденные видео'),uiSummary);headRow.append(logo,title,iconAction('Настройки','settings',()=>{uiSettings.hidden=!uiSettings.hidden;head.classList.toggle('settings-open',!uiSettings.hidden);head.querySelector('[aria-label="Настройки"]').setAttribute('aria-expanded',String(!uiSettings.hidden));}),iconAction('Закрыть','close',closePanel));const controls=el('div');controls.className='ovd-controls';uiFilter=el('select');uiFilter.setAttribute('aria-label','Фильтр качества');uiFilter.onchange=()=>{filter=uiFilter.value;render();scheduleAnalysis();};uiRefresh=iconAction('Повторить поиск','refresh',()=>{lastDeep=0;fullScan=true;attempts.clear();metadataChecks.clear();thumbFailures.clear();for(const t of thumbs.values())if(!cachedThumb(t.u))t.done=false;configCache.clear();manifestCache.clear();inspected.clear();seenResources.clear();scan();notice('Поиск обновлён');});controls.append(uiFilter,uiRefresh);uiActivity=el('div','Поиск…');uiActivity.className='ovd-activity';uiActivity.setAttribute('role','status');uiSettings=el('div');uiSettings.className='ovd-settings';uiSettings.hidden=true;const mode=el('label');const check=el('input');check.type='checkbox';try{onlyPlayer=localStorage.getItem('ovd-only-player-v08')!=='false';}catch{}check.checked=onlyPlayer;check.onchange=()=>{onlyPlayer=check.checked;try{localStorage.setItem('ovd-only-player-v08',String(onlyPlayer));}catch{}scheduleAnalysis();render();};mode.append(check,el('span','Только из плеера и его серий'));const powerSelect=el('select');for(const [v,t] of [['eco','Экономный · 1 поток'],['normal','Обычный · 4 потока'],['high','Быстрый · 8 потоков'],['turbo','Турбо · 12 потоков'],['extreme','Экстремальный · 16 потоков'],['adaptive','Адаптивный · до 8 потоков'],['max','Максимум · 16 потоков']]){const o=el('option',t);o.value=v;powerSelect.append(o);}powerSelect.value=power;powerSelect.onchange=()=>{power=powerSelect.value;try{localStorage.setItem('ovd-power-v084',power);}catch{}lastDeep=0;metadataChecks.clear();scan();pumpThumbs();};const powerLabel=el('label','Производительность');powerLabel.append(powerSelect);uiSettings.append(mode,powerLabel,action('Сбросить позицию кнопки','refresh',()=>{for(const k of ['left','top'])host.style.removeProperty(k);host.style.setProperty('right','12px','important');host.style.setProperty('bottom','calc(80px + env(safe-area-inset-bottom))','important');try{localStorage.removeItem('ovd-position-v08');}catch{}notice('Позиция сброшена');},'secondary'));head.append(headRow,controls,uiActivity,uiSettings);list=el('div');list.className='ovd-list';uiTask=el('div');uiTask.className='ovd-task';uiTask.hidden=true;status=el('small');const diag=el('details');diag.className='ovd-diagnostics';diag.append(el('summary','Диагностика поиска'),status,el('small','Версия 1.6.2'));uiToast=el('div');uiToast.className='ovd-toast';uiToast.hidden=true;uiToast.setAttribute('role','status');panel.append(head,uiTask,list,diag,uiToast);let fontRequested=false;const floating=btn('',()=>{if(!fontRequested){
  fontRequested=true;
  try{
    const url=api.runtime.getURL('fonts/JetBrainsMono-Regular.woff2');

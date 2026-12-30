@@ -69,25 +69,31 @@ globalThis.OVDEngine=(()=>{
    if(!m.hls){
      await ovdTransfer(OVDCore.http(m.url),'include',signal,width,b=>{
        pending.push(b);length+=b.length;if(length>=2097152)flush();
-     },notify);
+     },notify,true);
      flush();return {blob:new Blob(parts)};
    }
-   let p=await playlist(m.url,signal),audio=m.audio;
+   function load(url){
+     const hit=m.cache?.find(x=>x.url===url);
+     if(hit)return Promise.resolve(OVDCore.parse(hit.text,OVDCore.http(hit.base)));
+     return playlist(url,signal);
+   }
+   let audio=m.audio;
+   let [p,other]=await Promise.all([load(m.url),audio?load(audio):null]);
    if(p.protectedStream)throw Error('Зашифрованный поток');
    if(p.variants.length){
      const choice=p.variants.sort((a,b)=>b.height-a.height||b.bitrate-a.bitrate)[0];
-     audio=choice.audioURL;p=await playlist(choice.url,signal);
+     audio=choice.audioURL;[p,other]=await Promise.all([load(choice.url),audio?load(audio):null]);
    }
    const v=OVDCore.plan(p);
-   const other=audio?await playlist(audio,signal):null,a=other?OVDCore.plan(other):null;
+   const a=other?OVDCore.plan(other):null;
    if(other&&(!p.duration||!other.duration||Math.abs(other.duration-p.duration)>Math.max(2,p.duration*.005)))throw Error('Длительность дорожек отличается');
    if(a&&a.ext!==v.ext)throw Error('Разные контейнеры аудио и видео');
    const count=v.parts.length+(a?.parts.length||0);
-   let complete=0,active=0,parallel=width,lastReduction=-Infinity;
+   let complete=0,active=0,parallel=width,lastReduction=-Infinity,good=0,media=false;
    function slowDown(){
      const now=Date.now();
      if(now-lastReduction<500)return;
-     parallel=Math.max(1,Math.floor(parallel/2));lastReduction=now;
+     parallel=Math.max(1,Math.floor(parallel/2));lastReduction=now;good=0;
    }
    const waiting=[];
    function pump(){
@@ -99,7 +105,9 @@ globalThis.OVDEngine=(()=>{
        active++;
        const {part,resolve}=waiting.shift();
        get(part,signal,undefined,slowDown).then(({data})=>{
-         bytes+=data.length;complete++;notify(bytes,0,parallel,complete,count);
+         if(parallel<width&&++good>=Math.max(3,parallel)){good=0;parallel++;}
+         if('map' in part)media=true;
+         bytes+=data.length;complete++;notify(bytes,0,parallel,complete,count,media);
          resolve({data});
        },error=>resolve({error})).finally(()=>{active--;pump();});
      }
