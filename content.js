@@ -323,20 +323,18 @@ function canShareFile(file){
 function downloadFile(u){
  const p=prepared.get(u);if(!p)return;
  const file=currentPreparedFile(u,p);
- const frame=el('iframe');
+ const frame=el('iframe'),anchor=el('a');
+ frame.name='ovd-'+crypto.getRandomValues(new Uint32Array(4)).join('-');
  frame.hidden=true;frame.setAttribute('aria-hidden','true');
- shadow.append(frame);
- const cleanup=()=>{frame.remove();p.frames?.delete(cleanup);};
+ anchor.hidden=true;
+ shadow.append(frame,anchor);
+ const cleanup=()=>{anchor.remove();frame.remove();p.frames?.delete(cleanup);};
  try{
-   const doc=frame.contentDocument;
-   if(!doc?.body)throw Error('Не удалось создать окно загрузки');
-   const anchor=doc.createElement('a');
    if(p.linkFile!==file){
      if(p.url)URL.revokeObjectURL(p.url);
      p.url=URL.createObjectURL(file);p.linkFile=file;
    }
-   anchor.href=p.url;anchor.download=file.name;anchor.target='_self';
-   doc.body.append(anchor);
+   anchor.href=p.url;anchor.download=file.name;anchor.target=frame.name;
    (p.frames??=new Set()).add(cleanup);
    frame.onload=()=>{
      if(prepared.get(u)!==p)return;
@@ -344,7 +342,7 @@ function downloadFile(u){
      cleanup();
      report(u,'Браузер открыл видео вместо загрузки. Файл остаётся в панели.'+(canShareFile(file)?' Используйте системное меню.':''));
    };
-   p.release?.hold?.();anchor.click();
+   p.release?.hold?.();anchor.click();anchor.remove();
    setTimeout(cleanup,60000);
    p.requested=true;
    report(u,'Проверьте «Загрузки» в браузере. Файл доступен для повтора.');

@@ -64,13 +64,10 @@ const fs=require('node:fs');
   assert.equal(await page.evaluate(()=>nativeCount),0);
   // Simulate WebKit ignoring the download attribute and following the URL.
   await page.evaluate(()=>{
-    const append=ShadowRoot.prototype.append;
-    ShadowRoot.prototype.append=function(...nodes){
-      append.apply(this,nodes);
-      for(const n of nodes)if(n.tagName==='IFRAME'){
-        const win=n.contentWindow;
-        win.HTMLAnchorElement.prototype.click=function(){win.location.href='about:blank#video';};
-      }
+    HTMLAnchorElement.prototype.click=function(){
+      const target=[...this.getRootNode().querySelectorAll('iframe')].find(f=>f.name===this.target);
+      if(!target||!this.target||this.target.startsWith('_'))throw Error('Missing isolated target');
+      target.srcdoc='<p>video</p>';
     };
   });
   await page.getByRole('button',{name:'Сохранить',exact:true}).click();
