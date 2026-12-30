@@ -43,8 +43,11 @@ def run(driver,installed,folder):
             def current():
                 return next(c for c in panel.find_elements(By.CSS_SELECTOR,'article') if c.find_element(By.CSS_SELECTOR,'.ovd-tags').text==tags)
             current().find_element(By.CSS_SELECTOR,'.ovd-thumb').click()
-            time.sleep(6)
             vid=current().find_element(By.CSS_SELECTOR,'.ovd-preview video')
+            for _ in range(40):
+                if driver.execute_script('const v=arguments[0];return v.readyState>=2||v.hidden||!!v.error',vid):break
+                time.sleep(.5)
+            print('RUTUBE clip',driver.execute_script("const v=arguments[0];return [v.hidden,v.src.startsWith('blob:'),v.networkState,v.readyState,v.error?.code]",vid),current().find_element(By.CSS_SELECTOR,'.ovd-preview-buffer').text[:90],flush=True)
             driver.execute_script('const v=arguments[0];v.muted=true;v.play().catch(()=>{});',vid)
             time.sleep(1)
             print('RUTUBE preview',driver.execute_script('const v=arguments[0];return [v.readyState,v.error?.code,v.currentTime,v.videoWidth,v.videoHeight,v.getVideoPlaybackQuality()?.totalVideoFrames]',vid),flush=True)
