@@ -11,7 +11,7 @@ async function test(engine,remote){
   await page.route('**/*',r=>{
    const url=new URL(r.request().url());
    if(url.pathname==='/')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><title>Горные маршруты</title><h1>Горные маршруты</h1><video preload="none" title="Горные маршруты — Сезон 1 Серия 6" src="/s01e06/ep.webm"></video>'});
-   if(['/spool.html','/spool.js'].includes(url.pathname))return r.fulfill({path:url.pathname.slice(1)});
+   if(['/spool.html','/spool.js','/ranges.js'].includes(url.pathname))return r.fulfill({path:url.pathname.slice(1)});
    return r.abort();
   });
   await page.addInitScript(({size,remote})=>{
@@ -21,7 +21,15 @@ async function test(engine,remote){
    Element.prototype.attachShadow=function(o){return original.call(this,{...o,mode:'open'});};
    const real=window.fetch;
    window.fetch=(url,options)=>{
-    if(!String(url).endsWith('/ep.webm')||options?.headers?.Range)return real(url,options);
+    if(!String(url).endsWith('/ep.webm'))return real(url,options);
+    if(options?.headers?.Range){
+      if(!options.headers['If-Range'])return real(url,options);
+      const [,start,end]=options.headers.Range.match(/bytes=(\d+)-(\d+)/).map(Number);
+      globalThis.rangeCount=(globalThis.rangeCount||0)+1;
+      const bytes=new Uint8Array(end-start+1);
+      for(let i=0;i<bytes.length;i+=1048576)bytes.fill((start+i)/1048576,i,i+1048576);
+      return Promise.resolve(new Response(bytes,{status:206,headers:{etag:'"video"','content-range':'bytes '+start+'-'+end+'/'+size}}));
+    }
     if(remote&&window===top)return Promise.reject(new TypeError('Load failed'));
     let offset=0;
     return Promise.resolve(new Response(new ReadableStream({
@@ -33,10 +41,11 @@ async function test(engine,remote){
       offset+=bytes.length;
       controller.enqueue(bytes);
      }
-    }),{headers:{'content-type':'video/webm','content-length':String(size)}}));
+    }),{headers:{'content-type':'video/webm','content-length':String(size),etag:'"video"','accept-ranges':'bytes'}}));
    };
   },{size:total,remote});
   await page.goto('https://demo.example/',{waitUntil:'domcontentloaded'});
+  await page.addScriptTag({path:'ranges.js'});
   await page.addScriptTag({path:'content.js'});
   await page.locator('#float').click();
   await page.locator('article button.primary').first().click();
@@ -46,6 +55,7 @@ async function test(engine,remote){
   await ready.waitFor({timeout:4000});
   const frame=page.frames().find(f=>f.url().endsWith('/spool.html'));
   if(remote)assert.ok(frame);
+  assert.equal(await (remote?frame:page).evaluate(()=>globalThis.rangeCount),100);
   const disk=frame&&await frame.evaluate(()=>!!navigator.storage?.getDirectory);
   const [download]=await Promise.all([page.waitForEvent('download'),ready.click()]);
   assert.match(download.suggestedFilename(),/Горные маршруты.*серия 6.*\.webm$/i);

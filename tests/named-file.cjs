@@ -37,6 +37,7 @@ const fs=require('node:fs');
   });
   await page.goto('https://demo.example/',{waitUntil:'domcontentloaded'});
   console.log(engine.name(),'test page title',await page.title(),await page.locator('h1').textContent());
+  await page.addScriptTag({path:'ranges.js'});
   await page.addScriptTag({path:'content.js'});
   await page.locator('#float').click();
   await page.locator('article button.primary').first().click();

@@ -109,6 +109,19 @@ async function namedBlock(m,sender){
  finally{job.busy=false;}
 }
 api.runtime.onMessage.addListener((m,s,reply)=>{
+ if(m.kind==='browserVideo'){
+   if(!s.tab||s.frameId>0||typeof m.filename!=='string'||/[\\/:\x00-\x1f]/.test(m.filename)||
+      !/^[^.].*\.(mp4|mov|m4v|webm|mkv|ogv)$/i.test(m.filename)||m.filename.length>240){
+     reply({error:true});return;
+   }
+   try{
+     const options={url:OVDCore.http(m.url),filename:m.filename,conflictAction:'uniquify'};
+     const done=id=>reply(Number.isInteger(id)&&id>=0?{id}:{error:true});
+     if(globalThis.browser)Promise.resolve(api.downloads.download(options)).then(done,()=>done(null));
+     else api.downloads.download(options,id=>done(api.runtime.lastError?null:id));
+     return true;
+   }catch{reply({error:true});return;}
+ }
  if(m.kind==='claimWriter'){
    if(s.url!==api.runtime.getURL('spool.html')){reply(false);return;}
    const permit=tickets.get(m.ticket);

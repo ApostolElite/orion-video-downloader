@@ -16,25 +16,11 @@ async function start(event){
  // a cross-origin response. The URL comes only from the one-use permit.
  const controller=new AbortController();
  async function fetchVideo(){
-   let reader,bytes=0,last=0;
-   let timer=setTimeout(()=>controller.abort(),8000);
+   let last=0;
    try{
-     const response=await fetch(authorized.mediaURL,{credentials:'include',signal:controller.signal});
-     if(response.status!==200)throw Error('HTTP '+response.status);
-     const encoding=response.headers.get('content-encoding');
-     const total=encoding&&encoding!=='identity'?0:Number(response.headers.get('content-length'))||0;
-     reader=response.body.getReader();
      const block=new Uint8Array(2*1024*1024);
      let buffered=0;
-     while(true){
-       const {done,value}=await reader.read();
-       if(done)break;
-       clearTimeout(timer);
-       timer=setTimeout(()=>controller.abort(),22000);
-       bytes+=value.byteLength;
-       if(Date.now()-last>=350){
-         port.postMessage({progress:bytes,total});last=Date.now();
-       }
+     const bytes=await globalThis.ovdTransfer(authorized.mediaURL,'include',controller.signal,event.data.width,async value=>{
        for(let offset=0;offset<value.byteLength;){
          const count=Math.min(value.byteLength-offset,block.length-buffered);
          block.set(value.subarray(offset,offset+count),buffered);
@@ -43,8 +29,11 @@ async function start(event){
            await writer.write(block);buffered=0;
          }
        }
-     }
-     if(!bytes||(total&&total!==bytes))throw Error('Неполный файл');
+     },(progress,total,width)=>{
+       if(Date.now()-last>=350||progress===total){
+         port.postMessage({progress,total,width});last=Date.now();
+       }
+     });
      if(buffered)await writer.write(block.subarray(0,buffered));
      await writer.close();writer=null;
      port.postMessage({file:await handle.getFile(),bytes});
@@ -55,8 +44,7 @@ async function start(event){
        await dispose();
      }
    }finally{
-     clearTimeout(timer);controller.abort();
-     await reader?.cancel().catch(()=>{});
+     controller.abort();
    }
  }
  dispose=async()=>{

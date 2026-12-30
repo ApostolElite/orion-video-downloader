@@ -19,6 +19,7 @@ async function test(){
  const source=fs.readFileSync('content.js','utf8');
  const ctx={URL,AbortController,atob,crypto:globalThis.crypto,Blob,location:{origin:'https://demo.example'},
   AbortController,setTimeout,clearTimeout,fetch:async()=>{throw TypeError('Load failed');}};
+ vm.runInNewContext(fs.readFileSync('ranges.js','utf8'),ctx);
  vm.runInNewContext(source.slice(source.indexOf('const namedChoice='),source.indexOf('async function download(u,k)'))+';this.get=namedRequest',ctx);
  for(const size of [599,384*1024,1200007]){
   let count=0;
@@ -74,4 +75,53 @@ async function test(){
  console.log('Verified ordered HLS window',peak);
  console.log('Stream fallback, byte equality, limits, cancellation and tab isolation passed');
 }
-if(require.main===module)test().catch(e=>{console.error(e);process.exit(1)});
+if(require.main===module)test().then(rangesTest).catch(e=>{console.error(e);process.exit(1)});
+
+// Exercise the actual HTTP client against a local, per-connection throttled server.
+async function rangesTest(){
+ require('../ranges.js');
+ const http=require('node:http');
+ const data=randomBytes(16*1024*1024+57);
+ let active=0,peak=0,mode='',calls=0,parts=0;
+ const server=http.createServer((req,res)=>{
+   active++;calls++;if(req.headers.range)parts++;peak=Math.max(parts,peak);
+   let pos=0,end=data.length-1;
+   const range=req.headers.range;
+   if(range&&mode!=='ignore'){
+     assert.equal(req.headers['if-range'],'"file"');
+     [,pos,end]=range.match(/bytes=(\d+)-(\d+)/).map(Number);
+     res.statusCode=206;
+     res.setHeader('content-range','bytes '+pos+'-'+end+'/'+data.length);
+   }
+   res.setHeader('accept-ranges','bytes');
+   res.setHeader('etag',mode==='weak'?'W/"file"':range&&mode==='changed'?'"other"':'"file"');
+   res.setHeader('content-length',end-pos+1);
+   res.flushHeaders();
+   const timer=setInterval(()=>{
+     const next=Math.min(end+1,pos+128*1024);
+     res.write(data.subarray(pos,next));pos=next;
+     if(pos>end){clearInterval(timer);res.end();}
+   },4);
+   res.on('close',()=>{active--;if(range)parts--;clearInterval(timer);});
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+   for(const test of ['single','turbo','ignore','weak','changed','abort']){
+     mode=test;peak=0;calls=0;
+     const out=[],ac=new AbortController(),start=Date.now();
+     const run=globalThis.ovdTransfer('http://127.0.0.1:'+server.address().port,'include',ac.signal,test==='single'?1:4,
+       b=>out.push(b),(n,total,width)=>{if(test==='abort'&&width>1)ac.abort();});
+     if(test==='abort')await assert.rejects(run);
+     else{
+       assert.equal(await run,data.length);
+       assert.ok(Buffer.concat(out).equals(data));
+     }
+     console.log(test,Date.now()-start,'ms, peak ranges',peak,'requests',calls);
+     if(test==='turbo')assert.equal(peak,4);
+     if(['single','weak'].includes(test))assert.equal(calls,1);
+     if(['changed','ignore'].includes(test))assert.equal(calls,2);
+     await new Promise(r=>setTimeout(r,60));
+     assert.equal(active,0);
+   }
+ }finally{server.closeAllConnections();server.close();}
+}

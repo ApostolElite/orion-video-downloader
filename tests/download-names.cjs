@@ -42,7 +42,16 @@ async function checkBackground(){
  assert.equal(notifications[0][0],5);
  assert.equal(notifications.pop()[1].frameUrl,'https://demo.example/player');
  assert.equal(onMessage.fn({kind:'download',url:webm},{tab:{id:5}},()=>assert.fail()),undefined);
- assert.ok(!JSON.parse(fs.readFileSync('manifest.json','utf8')).permissions.includes('downloads'));
+ assert.ok(JSON.parse(fs.readFileSync('manifest.json','utf8')).permissions.includes('downloads'));
+ const sent=[];
+ browser.downloads={download:async opts=>{sent.push(opts);return 0;}};
+ const direct=(filename,frameId=0)=>new Promise(resolve=>onMessage.fn({kind:'browserVideo',url:webm,filename},{tab:{id:5},frameId},resolve));
+ assert.equal((await direct('Серия 6.webm')).id,0);
+ assert.equal(sent[0].filename,'Серия 6.webm');
+ assert.equal(sent[0].url,webm);
+ for(const name of ['../test.webm','video.exe','test.webm/1.webm'])assert.ok((await direct(name)).error);
+ assert.ok((await direct('Серия 6.webm',3)).error);
+ assert.equal(sent.length,1);
  assert.ok(!source.includes('имя сервера'));
 }
 checkBackground().then(()=>console.log('Download filename tests passed')).catch(e=>{console.error(e);process.exit(1)});

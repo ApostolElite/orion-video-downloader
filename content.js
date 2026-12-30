@@ -383,7 +383,7 @@ async function diskWriter(mediaURL,name){
      signal?.addEventListener('abort',abort,{once:true});
      tick();
      port1.onmessage=({data})=>{
-       if(progress&&data.progress){tick();progress(data.progress,data.total);return;}
+       if(progress&&data.progress){tick();progress(data.progress,data.total,data.width);return;}
        cleanup();
        if(data.error)no(data.network?Error(data.error):storageError(data.error));else ok(data);
      };
@@ -402,7 +402,7 @@ async function diskWriter(mediaURL,name){
    const ticket=await Promise.race([send({kind:'writerTicket',mediaURL}),new Promise(resolve=>{timeout=setTimeout(resolve,900);})]).finally(()=>clearTimeout(timeout));
    if(typeof ticket!=='string')throw Error();
    const ready=await exchange(()=>{
-     frame.onload=()=>{try{frame.contentWindow.postMessage({kind:'ovdWriter',ticket,name},origin,[port2]);}catch{}};
+     frame.onload=()=>{try{frame.contentWindow.postMessage({kind:'ovdWriter',ticket,name,width:transferWidth()},origin,[port2]);}catch{}};
      frame.src=url.href;
      shadow.append(frame);
    },1200);
@@ -460,34 +460,15 @@ function videoSink(name){
    discard(){disk?.discard();disk=null;batch=[];parts=[];}
  };
 }
+function transferWidth(){
+ return typeof power==='undefined'?4:({eco:1,normal:2,high:3})[power]||4;
+}
 async function namedPage(url,signal,progress,credentials,name){
- const sink=videoSink(name),ac=new AbortController();
- const stop=()=>ac.abort();
- let timer,reader;
- const tick=()=>{clearTimeout(timer);timer=setTimeout(stop,30000);};
- if(signal.aborted)throw Error('Отменено');
- signal.addEventListener('abort',stop,{once:true});
+ const sink=videoSink(name);
  try{
-   timer=setTimeout(stop,8000);
-   const r=await fetch(url,{credentials,signal:ac.signal});
-   if(r.status!==200){await r.body?.cancel();throw Error('HTTP '+r.status);}
-   const encoding=r.headers.get('content-encoding');
-   const total=(!encoding||encoding==='identity')?Number(r.headers.get('content-length'))||0:0;
-   reader=r.body.getReader();
-   let size=0;
-   while(true){
-     const {done,value}=await reader.read();
-     if(done)break;
-     await sink.write(value);
-     size+=value.length;progress(size,total);tick();
-   }
-   if(!size||(total&&size!==total))throw Error('Неполный файл');
+   await globalThis.ovdTransfer(url,credentials,signal,transferWidth(),data=>sink.write(data),progress);
    return await sink.finish();
- }finally{
-   clearTimeout(timer);signal.removeEventListener('abort',stop);
-   await reader?.cancel().catch(()=>{});
-   sink.discard();
- }
+ }finally{sink.discard();}
 }
 async function readInBackground(url,signal,progress,name){
  const key=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
@@ -580,7 +561,7 @@ async function download(u,k){
  jobs.set(u,ac);messages.delete(u);namedChoice.add(u);
  for(const t of thumbs.values())t.cancel?.();
  for(const [url,stop] of [...metadataActive]){stop();metadataChecks.delete(url);}
- transfers.set(u,{text:'Подключение…',start:Date.now(),local:true});render();
+ transfers.set(u,{text:'Загрузка…',start:Date.now(),local:true});scheduleRender();
  let result,sink;
  try{
    if(meta.get(u)?.protected)throw Error('Зашифрованный поток не поддерживается');
@@ -601,7 +582,7 @@ async function download(u,k){
      await saveSegments(plan,ac.signal,sink,bytes=>transferProgress(u,{bytes}),width);
      result=await sink.finish();ext=plan.ext;mime=plan.mime;
    }else{
-     result=await namedRequest(u,ac.signal,(bytes,total)=>transferProgress(u,{bytes,total,local:true}),filename(u));
+     result=await namedRequest(u,ac.signal,(bytes,total,width)=>transferProgress(u,{bytes,total,width,local:true}),filename(u));
      const head=new Uint8Array(await result.blob.slice(0,512).arrayBuffer());
      if(OVDCore.mp4(head)){
        ext=['mov','m4v'].includes(mediaExtension(u))?mediaExtension(u):'mp4';
@@ -645,7 +626,7 @@ function transferProgress(u,p){
  const rate=!reset&&prev.rate?prev.rate*.55+sample*.45:sample;
  const speed=now-start>=400&&rate>0?' · '+humanBytes(rate)+'/с':'';
  const text=p.total&&p.bytes===p.total?'Сохранение · '+humanBytes(p.bytes):
-   (p.total?Math.floor(100*p.bytes/p.total)+'% · ':'')+humanBytes(p.bytes)+speed;
+   (p.total?Math.floor(100*p.bytes/p.total)+'% · ':'')+humanBytes(p.bytes)+speed+(p.width>1?' · до '+p.width+' потоков':'');
  transfers.set(u,{updated:now,start,text,bytes:p.bytes,rate});
  const label=Array.from(list.querySelectorAll('article')).find(a=>a.dataset.url===u)?.querySelector('.ovd-progress');
  if(label)label.textContent=text;
@@ -662,7 +643,23 @@ function downloadButtons(u,k,container){
  container.append(action(caption,'download',()=>download(u,k),'primary'));
 }
 function removePrepared(u){const p=prepared.get(u);if(p){for(const cleanup of p.frames||[])cleanup();if(p.url)URL.revokeObjectURL(p.url);p.release?.();}prepared.delete(u);messages.delete(u);transfers.delete(u);render();}
-function menuFor(u,k,wasOpen){const d=el('details');d.className='ovd-menu';d.open=!!wasOpen;const s=el('summary');s.title='Дополнительные действия';s.setAttribute('aria-label','Дополнительные действия');s.append(iconUI('more',20));const inner=el('div');inner.className='ovd-menu-items';inner.append(action('Копировать имя файла','copy',()=>{d.open=false;return copyText(filename(u,prepared.get(u)?.ext),'Имя файла скопировано');},'secondary'));if(k!=='DASH')inner.append(action('Обновить кадр','refresh',()=>{d.open=false;thumbFailures.delete(u);const t=thumbs.get(u);if(t){t.cancel?.();t.done=false;setThumbState(t,t.visual?'ready':'idle');pumpThumbs();}else render();},'secondary'));inner.append(action('Изменить название','edit',()=>{d.open=false;const n=prompt('Название видео',videoName(u));if(n&&n.trim()){titleEvidence.set(u,[{title:n.trim().slice(0,200),rank:100,kind:'manual'}]);render();}},'secondary'));if(prepared.has(u))inner.append(action('Освободить память','close',()=>removePrepared(u),'secondary'));d.append(s,inner);return d;}
+const nativePending=new Set();
+async function browserVideo(u){
+ if(nativePending.has(u)||jobs.has(u))return;
+ nativePending.add(u);
+ try{
+   const result=await send({kind:'browserVideo',url:u,filename:filename(u)});
+   notice(Number.isInteger(result?.id)?'Проверьте загрузки Orion. Браузер может изменить имя.':'Orion не подтвердил запуск. Проверьте загрузки.');
+ }catch{notice('Нет ответа Orion. Проверьте загрузки.');}
+ finally{nativePending.delete(u);}
+}
+function menuFor(u,k,wasOpen){const d=el('details');d.className='ovd-menu';d.open=!!wasOpen;const s=el('summary');s.title='Дополнительные действия';s.setAttribute('aria-label','Дополнительные действия');s.append(iconUI('more',20));const inner=el('div');inner.className='ovd-menu-items';
+if(!jobs.has(u)&&!prepared.has(u)&&!meta.get(u)?.protected&&k!=='DASH'&&k!=='HLS'&&/^https?:/i.test(u)){
+ const direct=action('Сразу в Orion · имя может измениться','download',()=>{},'secondary');
+ direct.onclick=e=>{if(e.isTrusted){d.open=false;browserVideo(u);}};
+ inner.append(direct);
+}
+inner.append(action('Копировать имя файла','copy',()=>{d.open=false;return copyText(filename(u,prepared.get(u)?.ext),'Имя файла скопировано');},'secondary'));if(k!=='DASH')inner.append(action('Обновить кадр','refresh',()=>{d.open=false;thumbFailures.delete(u);const t=thumbs.get(u);if(t){t.cancel?.();t.done=false;setThumbState(t,t.visual?'ready':'idle');pumpThumbs();}else render();},'secondary'));inner.append(action('Изменить название','edit',()=>{d.open=false;const n=prompt('Название видео',videoName(u));if(n&&n.trim()){titleEvidence.set(u,[{title:n.trim().slice(0,200),rank:100,kind:'manual'}]);render();}},'secondary'));if(prepared.has(u))inner.append(action('Освободить память','close',()=>removePrepared(u),'secondary'));d.append(s,inner);return d;}
 function analysisSummary(entries,plan){const eligible=[...found].filter(([u])=>!onlyPlayer||isPlayer(u)),scope=analysisScope();let waiting=0,deferred=0;for(const [u,k] of eligible){if(!analysisAllowed(u,k,scope)){if(!scope.parents.has(u))deferred++;continue;}if((k==='HLS'||k==='DASH')&&!inspected.has(u)&&(attempts.get(u)||0)<=Date.now())waiting++;else if(metadataEligible(u,k))waiting++;}const active=activeInspections+metadataActive.size;const busy=active>0||waiting>0||thumbActive>0||scanTimer!==null;uiFloat.classList.toggle('busy',busy);uiSummary.textContent=entries.length?'Показано '+plan.visible.length+' из '+entries.length+(plan.best?' · максимум '+plan.best+'p':''):'Пока нет видео';const parts=[];if(active)parts.push('Проверка '+active);if(waiting)parts.push('В очереди '+waiting);if(thumbActive)parts.push('Кадры '+thumbActive);if(jobs.size)parts.push('Загрузка видео');if(!parts.length)parts.push(scanTimer!==null?'Поиск новых источников…':'Поиск активен');const text=parts.join(' · ');if(uiActivity.dataset.text!==text){uiActivity.dataset.text=text;uiActivity.textContent=text;}uiActivity.classList.toggle('busy',busy);status.textContent='Перехват: '+(ready?'активен':'не подтверждён')+' · всего '+found.size+' · после фильтра плеера '+entries.length+' · в выбранном качестве '+plan.visible.length+' · первая находка '+(fastStats.first||0)+' мс · MP4 '+fastStats.binary+' · резерв '+fastStats.fallback+' · кеш плейлистов '+fastStats.reused+' · отложено вариантов '+deferred;}
 
 function updateTask(plan){const u=[...jobs.keys(),...prepared.keys()].find(u=>!plan.visible.some(([v])=>v===u));uiTask.hidden=!u;if(!u){uiTask.replaceChildren();uiTask.dataset.key='';return;}const key=JSON.stringify([u,jobs.has(u),prepared.has(u),transfers.get(u),messages.get(u)]);if(uiTask.dataset.key===key)return;uiTask.dataset.key=key;uiTask.replaceChildren(el('strong','Файл вне выбранного фильтра'),el('p',videoName(u)));if(!jobs.has(u)&&messages.has(u))uiTask.append(el('small',messages.get(u)));const actions=el('div');actions.className='ovd-actions';downloadButtons(u,found.get(u),actions);if(prepared.has(u))actions.append(action('Удалить','close',()=>removePrepared(u),'secondary'));uiTask.append(actions);}
@@ -691,7 +688,7 @@ header{position:sticky;top:0;z-index:4;background:var(--header);border-bottom:1p
 .ovd-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.ovd-progress{flex:1;font-size:12px;font-variant-numeric:tabular-nums;line-height:1.2}.ovd-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:8px;padding:5px 10px;min-height:44px;font-size:14px;font-weight:600;line-height:1.2}.ovd-action.primary{background:var(--primary);color:var(--on);flex:1;box-shadow:inset 0 1px 0 #ffffff12}.ovd-action.primary:active{filter:brightness(.9)}.ovd-action.secondary{background:var(--soft);color:var(--text);flex:1}.ovd-menu{flex:none;position:relative}.ovd-menu summary{list-style:none;background:var(--soft);color:var(--muted);border-radius:8px;width:44px;height:44px;display:grid;place-items:center}.ovd-menu summary::-webkit-details-marker{display:none}.ovd-menu[open]{flex:1 0 100%}.ovd-menu[open] summary{margin-left:auto;background:var(--quality);color:var(--qtext)}.ovd-menu-items{display:grid;gap:3px;margin-top:3px;animation:reveal .18s ease-out}.ovd-menu-items button{justify-content:flex-start}.ovd-preview{display:grid;gap:3px}.ovd-preview-buffer{font-size:12px;color:var(--muted)}.ovd-message{background:var(--soft);border-radius:5px;padding:4px}.ovd-empty{display:grid;place-items:center;text-align:center;gap:6px;padding:20px 10px;color:var(--muted)}.ovd-empty strong{color:var(--text)}.ovd-empty p{max-width:260px;font-size:14px}.ovd-task{margin:3px;padding:5px;border:1px solid var(--line);border-radius:8px;background:var(--card);display:grid;gap:4px}.ovd-toast{position:sticky;bottom:4px;z-index:5;margin:4px;padding:7px 9px;border-radius:8px;background:var(--text);color:var(--card);font-size:13px;box-shadow:0 3px 15px #0003;animation:reveal .18s ease-out}.ovd-diagnostics{margin:0 8px 4px;color:var(--muted);font-size:11px}.ovd-diagnostics summary{padding:6px 0}.ovd-diagnostics small{font-size:11px}
 @keyframes pulse{50%{opacity:.35}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes shimmer{to{background-position:-230% 0}}@keyframes panelIn{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}@keyframes floatIn{from{opacity:0;transform:scale(.95)}to{opacity:1;transform:none}}@keyframes cardIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}@keyframes frameIn{from{opacity:.25}to{opacity:1}}@keyframes reveal{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}@media(prefers-color-scheme:dark){:host{--bg:#17191e;--card:#17191e;--text:#f2f3f5;--muted:#a9b0bc;--line:#30343c;--soft:#262a33;--primary:#4659cb;--quality:#2b345c;--qtext:#c7d2ff;--accent:#99a9ff;--good:#68c49a;--shadow:0 12px 45px #0009,0 1px 5px #0005;--header:#17191e;--hover:#343a45}}@media(max-width:350px){.ovd-info .ovd-actions .primary svg{display:none}.ovd-info .ovd-actions{gap:2px}.ovd-info .ovd-actions .primary{font-size:14px}}@media(max-height:500px){header.settings-open{position:relative;max-height:none;overflow:visible}}
-`));panel=el('section');panel.hidden=true;panel.setAttribute('aria-label','Загрузчик видео');const head=el('header'),headRow=el('div');headRow.className='ovd-head';const logo=el('div');logo.className='ovd-logo';logo.append(brandIcon(34));const title=el('div');title.className='ovd-heading';uiSummary=el('small','Поиск видео…');title.append(el('strong','Найденные видео'),uiSummary);headRow.append(logo,title,iconAction('Настройки','settings',()=>{uiSettings.hidden=!uiSettings.hidden;head.classList.toggle('settings-open',!uiSettings.hidden);head.querySelector('[aria-label="Настройки"]').setAttribute('aria-expanded',String(!uiSettings.hidden));}),iconAction('Закрыть','close',closePanel));const controls=el('div');controls.className='ovd-controls';uiFilter=el('select');uiFilter.setAttribute('aria-label','Фильтр качества');uiFilter.onchange=()=>{filter=uiFilter.value;render();scheduleAnalysis();};uiRefresh=iconAction('Повторить поиск','refresh',()=>{lastDeep=0;fullScan=true;attempts.clear();metadataChecks.clear();thumbFailures.clear();for(const t of thumbs.values())if(!cachedThumb(t.u))t.done=false;configCache.clear();manifestCache.clear();inspected.clear();seenResources.clear();scan();notice('Поиск обновлён');});controls.append(uiFilter,uiRefresh);uiActivity=el('div','Поиск…');uiActivity.className='ovd-activity';uiActivity.setAttribute('role','status');uiSettings=el('div');uiSettings.className='ovd-settings';uiSettings.hidden=true;const mode=el('label');const check=el('input');check.type='checkbox';try{onlyPlayer=localStorage.getItem('ovd-only-player-v08')!=='false';}catch{}check.checked=onlyPlayer;check.onchange=()=>{onlyPlayer=check.checked;try{localStorage.setItem('ovd-only-player-v08',String(onlyPlayer));}catch{}scheduleAnalysis();render();};mode.append(check,el('span','Только из плеера и его серий'));const powerSelect=el('select');for(const [v,t] of [['eco','Экономный · 4'],['normal','Обычный · 8'],['high','Быстрый · 16'],['turbo','Турбо · 32'],['extreme','Экстремальный · 64'],['adaptive','Адаптивный · 4–32'],['max','Без лимита запросов']]){const o=el('option',t);o.value=v;powerSelect.append(o);}powerSelect.value=power;powerSelect.onchange=()=>{power=powerSelect.value;try{localStorage.setItem('ovd-power-v084',power);}catch{}lastDeep=0;metadataChecks.clear();scan();pumpThumbs();};const powerLabel=el('label','Производительность');powerLabel.append(powerSelect);uiSettings.append(mode,powerLabel,action('Сбросить позицию кнопки','refresh',()=>{for(const k of ['left','top'])host.style.removeProperty(k);host.style.setProperty('right','12px','important');host.style.setProperty('bottom','calc(80px + env(safe-area-inset-bottom))','important');try{localStorage.removeItem('ovd-position-v08');}catch{}notice('Позиция сброшена');},'secondary'));head.append(headRow,controls,uiActivity,uiSettings);list=el('div');list.className='ovd-list';uiTask=el('div');uiTask.className='ovd-task';uiTask.hidden=true;status=el('small');const diag=el('details');diag.className='ovd-diagnostics';diag.append(el('summary','Диагностика поиска'),status,el('small','Версия 1.4.1'));uiToast=el('div');uiToast.className='ovd-toast';uiToast.hidden=true;uiToast.setAttribute('role','status');panel.append(head,uiTask,list,diag,uiToast);let fontRequested=false;const floating=btn('',()=>{if(!fontRequested){
+`));panel=el('section');panel.hidden=true;panel.setAttribute('aria-label','Загрузчик видео');const head=el('header'),headRow=el('div');headRow.className='ovd-head';const logo=el('div');logo.className='ovd-logo';logo.append(brandIcon(34));const title=el('div');title.className='ovd-heading';uiSummary=el('small','Поиск видео…');title.append(el('strong','Найденные видео'),uiSummary);headRow.append(logo,title,iconAction('Настройки','settings',()=>{uiSettings.hidden=!uiSettings.hidden;head.classList.toggle('settings-open',!uiSettings.hidden);head.querySelector('[aria-label="Настройки"]').setAttribute('aria-expanded',String(!uiSettings.hidden));}),iconAction('Закрыть','close',closePanel));const controls=el('div');controls.className='ovd-controls';uiFilter=el('select');uiFilter.setAttribute('aria-label','Фильтр качества');uiFilter.onchange=()=>{filter=uiFilter.value;render();scheduleAnalysis();};uiRefresh=iconAction('Повторить поиск','refresh',()=>{lastDeep=0;fullScan=true;attempts.clear();metadataChecks.clear();thumbFailures.clear();for(const t of thumbs.values())if(!cachedThumb(t.u))t.done=false;configCache.clear();manifestCache.clear();inspected.clear();seenResources.clear();scan();notice('Поиск обновлён');});controls.append(uiFilter,uiRefresh);uiActivity=el('div','Поиск…');uiActivity.className='ovd-activity';uiActivity.setAttribute('role','status');uiSettings=el('div');uiSettings.className='ovd-settings';uiSettings.hidden=true;const mode=el('label');const check=el('input');check.type='checkbox';try{onlyPlayer=localStorage.getItem('ovd-only-player-v08')!=='false';}catch{}check.checked=onlyPlayer;check.onchange=()=>{onlyPlayer=check.checked;try{localStorage.setItem('ovd-only-player-v08',String(onlyPlayer));}catch{}scheduleAnalysis();render();};mode.append(check,el('span','Только из плеера и его серий'));const powerSelect=el('select');for(const [v,t] of [['eco','Экономный · 4'],['normal','Обычный · 8'],['high','Быстрый · 16'],['turbo','Турбо · 32'],['extreme','Экстремальный · 64'],['adaptive','Адаптивный · 4–32'],['max','Без лимита запросов']]){const o=el('option',t);o.value=v;powerSelect.append(o);}powerSelect.value=power;powerSelect.onchange=()=>{power=powerSelect.value;try{localStorage.setItem('ovd-power-v084',power);}catch{}lastDeep=0;metadataChecks.clear();scan();pumpThumbs();};const powerLabel=el('label','Производительность');powerLabel.append(powerSelect);uiSettings.append(mode,powerLabel,action('Сбросить позицию кнопки','refresh',()=>{for(const k of ['left','top'])host.style.removeProperty(k);host.style.setProperty('right','12px','important');host.style.setProperty('bottom','calc(80px + env(safe-area-inset-bottom))','important');try{localStorage.removeItem('ovd-position-v08');}catch{}notice('Позиция сброшена');},'secondary'));head.append(headRow,controls,uiActivity,uiSettings);list=el('div');list.className='ovd-list';uiTask=el('div');uiTask.className='ovd-task';uiTask.hidden=true;status=el('small');const diag=el('details');diag.className='ovd-diagnostics';diag.append(el('summary','Диагностика поиска'),status,el('small','Версия 1.5.0'));uiToast=el('div');uiToast.className='ovd-toast';uiToast.hidden=true;uiToast.setAttribute('role','status');panel.append(head,uiTask,list,diag,uiToast);let fontRequested=false;const floating=btn('',()=>{if(!fontRequested){
  fontRequested=true;
  try{
    const url=api.runtime.getURL('fonts/JetBrainsMono-Regular.woff2');

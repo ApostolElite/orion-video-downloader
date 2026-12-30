@@ -25,6 +25,7 @@ const path=require('path');
  });
  await page.addInitScript(()=>{globalThis.browser={runtime:{getURL:n=>'https://demo.example/'+n,sendMessage:async m=>{if(m.kind==='download'){(globalThis.testDownloads??=[]).push(m);return {id:globalThis.testDownloads.length};}return null;},onMessage:{addListener(){}}}};const old=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){return old.call(this,{...o,mode:'open'});};});
  await page.goto('https://demo.example/');
+ await page.addScriptTag({path:'ranges.js'});
  await page.addScriptTag({path:'content.js'});
  await page.locator('#float').waitFor();
  await page.waitForFunction(()=>[...document.querySelectorAll('div')].some(x=>x.shadowRoot?.querySelector('#float img')?.naturalWidth===96));
