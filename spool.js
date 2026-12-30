@@ -24,22 +24,28 @@ async function start(event){
      const encoding=response.headers.get('content-encoding');
      const total=encoding&&encoding!=='identity'?0:Number(response.headers.get('content-length'))||0;
      reader=response.body.getReader();
-     let parts=[],buffered=0;
+     const block=new Uint8Array(2*1024*1024);
+     let buffered=0;
      while(true){
        const {done,value}=await reader.read();
        if(done)break;
        clearTimeout(timer);
        timer=setTimeout(()=>controller.abort(),22000);
-       bytes+=value.byteLength;parts.push(value);buffered+=value.byteLength;
+       bytes+=value.byteLength;
        if(Date.now()-last>=350){
          port.postMessage({progress:bytes,total});last=Date.now();
        }
-       if(buffered>=2*1024*1024){
-         await writer.write(new Blob(parts));parts=[];buffered=0;
+       for(let offset=0;offset<value.byteLength;){
+         const count=Math.min(value.byteLength-offset,block.length-buffered);
+         block.set(value.subarray(offset,offset+count),buffered);
+         buffered+=count;offset+=count;
+         if(buffered===block.length){
+           await writer.write(block);buffered=0;
+         }
        }
      }
      if(!bytes||(total&&total!==bytes))throw Error('Неполный файл');
-     if(buffered)await writer.write(new Blob(parts));
+     if(buffered)await writer.write(block.subarray(0,buffered));
      await writer.close();writer=null;
      port.postMessage({file:await handle.getFile(),bytes});
    }catch(e){
