@@ -15,7 +15,7 @@ async function start(event){
  // Pull the stream inside the extension origin when the page cannot read
  // a cross-origin response. The URL comes only from the one-use permit.
  const controller=new AbortController();
- async function fetchToDisk(){
+ async function fetchVideo(){
    let reader,bytes=0,last=0;
    let timer=setTimeout(()=>controller.abort(),8000);
    try{
@@ -73,7 +73,7 @@ async function start(event){
    port.postMessage({error:e.name==='QuotaExceededError'?'Недостаточно места для видео':'Временное хранилище недоступно'});
    await dispose();
  };
- try{
+ async function openDisk(){
    const root=await navigator.storage.getDirectory();
    dir=await root.getDirectoryHandle('ovd-temp',{create:true});
    // Best effort recovery if a tab or browser exited while writing.
@@ -86,13 +86,28 @@ async function start(event){
    const safe=typeof name==='string'&&name.length>0&&name!=='.'&&name!=='..'&&!/[\\/\x00]/.test(name);
    handle=await folder.getFileHandle(safe?name:'video.bin',{create:true});
    writer=await handle.createWritable();
+ }
+ try{
+   try{await openDisk();}
+   catch(error){
+     if(!authorized.mediaURL||error.name==='QuotaExceededError')throw error;
+     // WebKit can omit StorageManager in embedded extension documents.
+     // Keep the response in browser-managed Blob parts without base64 IPC.
+     let parts=[];
+     writer={
+       write(bytes){parts.push(new Blob([bytes]));},
+       close(){},
+       abort(){parts=[];}
+     };
+     handle={getFile:()=>new Blob(parts)};
+   }
    port.onmessage=async({data})=>{
      try{
        if(data==='hold'){holdUntil=Date.now()+120000;return;}
        if(data==='discard'){await dispose();return;}
        if(data==='fetch'){
          if(!authorized.mediaURL)throw Error('No media URL');
-         return await fetchToDisk();
+         return await fetchVideo();
        }
        if(data==='finish'){
          await writer.close();writer=null;

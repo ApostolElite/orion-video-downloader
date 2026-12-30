@@ -8,15 +8,10 @@ async function test(engine,remote){
   const page=await browser.newPage({acceptDownloads:true});
   page.setDefaultTimeout(90000);
   page.on('pageerror',e=>console.warn(e));
-  page.on('console',m=>{if(m.text().startsWith('fixture'))console.log(m.text());});
   await page.route('**/*',r=>{
    const url=new URL(r.request().url());
    if(url.pathname==='/')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><title>Горные маршруты</title><h1>Горные маршруты</h1><video preload="none" title="Горные маршруты — Сезон 1 Серия 6" src="/s01e06/ep.webm"></video>'});
-   if(url.pathname==='/spool.js'){
-    const body=fs.readFileSync('spool.js','utf8').replaceAll('catch(e){',"catch(e){console.warn('fixture',e.name,e.message,e.stack);");
-    return r.fulfill({contentType:'application/javascript',body});
-   }
-   if(url.pathname==='/spool.html')return r.fulfill({path:url.pathname.slice(1)});
+   if(['/spool.html','/spool.js'].includes(url.pathname))return r.fulfill({path:url.pathname.slice(1)});
    return r.abort();
   });
   await page.addInitScript(({size,remote})=>{
@@ -27,7 +22,6 @@ async function test(engine,remote){
    const real=window.fetch;
    window.fetch=(url,options)=>{
     if(!String(url).endsWith('/ep.webm')||options?.headers?.Range)return real(url,options);
-    console.log('fixture fetch',location.pathname,remote);
     if(remote&&window===top)return Promise.reject(new TypeError('Load failed'));
     let offset=0;
     return Promise.resolve(new Response(new ReadableStream({
@@ -50,8 +44,9 @@ async function test(engine,remote){
   await page.locator('.ovd-message').first().waitFor();
   console.log('Prepared',engine.name(),await page.locator('.ovd-message').first().innerText());
   await ready.waitFor({timeout:4000});
-  const disk=page.frames().some(f=>f.url().endsWith('/spool.html'));
-  if(remote)assert.ok(disk);
+  const frame=page.frames().find(f=>f.url().endsWith('/spool.html'));
+  if(remote)assert.ok(frame);
+  const disk=frame&&await frame.evaluate(()=>!!navigator.storage?.getDirectory);
   const [download]=await Promise.all([page.waitForEvent('download'),ready.click()]);
   assert.match(download.suggestedFilename(),/Горные маршруты.*серия 6.*\.webm$/i);
   const path=await download.path();
