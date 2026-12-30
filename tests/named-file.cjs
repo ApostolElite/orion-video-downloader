@@ -2,6 +2,7 @@ const pathUtil=require('node:path');
 const mediaDir=require('node:fs').mkdtempSync(pathUtil.join(require('node:os').tmpdir(),'ovd-recovery-'));
 process.on('exit',()=>require('node:fs').rmSync(mediaDir,{recursive:true,force:true}));
 require('node:child_process').execFileSync(process.execPath,['tests/mux.cjs'],{stdio:'inherit',env:{...process.env,OVD_FIXTURE:mediaDir}});
+require('node:child_process').execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','testsrc2=s=320x180:r=15:d=6','-f','lavfi','-i','sine=d=6','-c:v','libx264','-g','15','-c:a','aac','-f','dash','-seg_duration','1','demo.mpd'],{cwd:mediaDir});
 const {firefox,webkit}=require('playwright');
 const background=require('./file-stream.cjs');
 const assert=require('node:assert/strict');
@@ -143,6 +144,63 @@ const fs=require('node:fs');
   const streams=JSON.parse(require('node:child_process').execFileSync('ffprobe',['-v','error','-show_streams','-of','json',await file.path()])).streams;
   assert.deepEqual(streams.map(s=>s.codec_type).sort(),['audio','video']);
   console.log('Verified aborted background, three interrupted audio requests and combined output',engine.name());
+  // Synthetic DASH only. All requests are fulfilled from generated fixtures.
+  const dp=await browser.newPage();
+  dp.setDefaultTimeout(15000);
+  await dp.route('**/*',r=>{
+    const url=new URL(r.request().url());
+    if(url.pathname==='/')return r.fulfill({contentType:'text/html',body:'<!doctype html><title>Orion Stream</title><video></video>'});
+    const f=pathUtil.join(mediaDir,pathUtil.basename(url.pathname));
+    return fs.existsSync(f)&&f.endsWith('.m4s')?r.fulfill({path:f}):r.abort();
+  });
+  await dp.goto('https://demo.example/');
+  await dp.evaluate(()=>{
+    globalThis.browser={runtime:{getURL:n=>location.origin+'/'+n,onMessage:{addListener(){}},sendMessage:async()=>null}};
+    const orig=Element.prototype.attachShadow;
+    Element.prototype.attachShadow=function(o){return orig.call(this,{...o,mode:'open'});};
+  });
+  for(const path of ['mux.js','engine.js','content.js'])await dp.addScriptTag({path});
+  const xml=fs.readFileSync(pathUtil.join(mediaDir,'demo.mpd'),'utf8');
+  const results=await dp.evaluate(async text=>{
+    const url='https://demo.example/?type=8&quality=auto';
+    const parse=(xml,h)=>OVDEngine.dash(xml,url,h);
+    const d=parse(text);
+    const errors=[];
+    for(const bad of [text.replace('type="static"','type="dynamic"'),text.replace('<Period ','<ContentProtection/><Period '),text.replace('r="5"','r="9999999"')]){
+      try{parse(bad);}catch{errors.push(true);}
+    }
+    const list='<MPD><Period><AdaptationSet mimeType="video/mp4"><SegmentList><Initialization range="0-99"/><SegmentURL mediaRange="100-200"/></SegmentList><Representation height="720"><BaseURL>first.mp4</BaseURL></Representation><Representation height="480"><BaseURL>second.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>';
+    const low=parse(list,480);
+    const base=list.replace(/<SegmentList>.*?<\/SegmentList>/,'<SegmentBase indexRange="100-143"><Initialization range="0-99"/></SegmentBase>');
+    const spans=[];
+    await OVDEngine.assemble({dash:{url,text:base},width:1,read:async p=>{
+      spans.push([p.range.start,p.range.end]);
+      if(p.range.start===100){
+        const index=new DataView(new ArrayBuffer(44));
+        index.setUint32(0,44);index.setUint32(4,0x73696478);index.setUint16(30,1);index.setUint32(32,60);
+        return {data:new Uint8Array(index.buffer)};
+      }
+      return {data:new Uint8Array([0,0,0,8,102,116,121,112])};
+    }},new AbortController().signal,()=>{});
+    dispatchEvent(new CustomEvent('ovd-media',{detail:JSON.stringify({url,type:'application/dash+xml',manifest:text,origin:'player'})}));
+    return [d.video.parts.length,d.audio.parts.length,errors.length,low.video.parts[1].url,spans];
+  },xml);
+  assert.deepEqual(results,[7,8,3,'https://demo.example/second.mp4',[[100,143],[0,99],[144,203]]]);
+  await dp.locator('#float').click();
+  await dp.getByText('Видео + звук',{exact:false}).first().waitFor();
+  await dp.locator('article .ovd-thumb').first().click();
+  await dp.waitForFunction(()=>document.querySelector("html > div[style*='2147483647']").shadowRoot.querySelector('.ovd-preview video')?.src.startsWith('blob:'));
+  await dp.getByRole('button',{name:'Закрыть просмотр'}).click();
+  await dp.getByRole('button',{name:'Скачать с именем',exact:true}).click();
+  const [dashFile]=await Promise.all([dp.waitForEvent('download'),dp.getByRole('button',{name:'Сохранить',exact:true}).click()]);
+  const dashPath=await dashFile.path();
+  const exec=require('node:child_process').execFileSync;
+  const tracks=JSON.parse(exec('ffprobe',['-v','error','-show_streams','-of','json',dashPath])).streams;
+  assert.deepEqual(tracks.map(x=>x.codec_type).sort(),['audio','video']);
+  assert.ok(tracks.every(x=>Math.abs(Number(x.duration)-6)<.2));
+  exec('ffmpeg',['-v','error','-xerror','-i',dashPath,'-f','null','-']);
+  console.log('Verified DASH preview blob, index ranges, resolution and decoded MP4 with sound',engine.name());
+  await dp.close();
   const yt=await browser.newPage();
   let probeRequests=0;
   await yt.route('**/*',r=>{

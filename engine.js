@@ -1,5 +1,128 @@
 // Download in the extension document. A hidden tab need not schedule requests.
 globalThis.OVDEngine=(()=>{
+// Static DASH: resolve the selected representation only. No script execution,
+// external XML entities, license requests or synthetic CDN parameters.
+function dash(text,base,height=0){
+ const fail=()=>{throw Error('Неподдерживаемая структура DASH');};
+ if(!text||text.length>2097152||/<!DOCTYPE|<!ENTITY/i.test(text))fail();
+ const root=new DOMParser().parseFromString(text,'application/xml').documentElement;
+ const children=(n,k)=>Array.from(n?.children||[]).filter(x=>x.localName===k);
+ const child=(n,k)=>children(n,k)[0];
+ const attr=(n,k)=>n?.getAttribute(k);
+ if(root.localName!=='MPD'||children(root,'Period').length!==1)fail();
+ if(attr(root,'type')==='dynamic')throw Error('Прямой эфир DASH не поддерживается');
+ if(root.getElementsByTagNameNS('*','ContentProtection').length)throw Error('Защищённый DASH не поддерживается');
+ const period=child(root,'Period');
+ const iso=/^PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$/.exec(attr(period,'duration')||attr(root,'mediaPresentationDuration'));
+ const duration=iso?(+iso[1]||0)*3600+(+iso[2]||0)*60+(+iso[3]||0):0;
+ const tracks={video:[],audio:[]};
+ for(const set of children(period,'AdaptationSet')){
+   for(const rep of children(set,'Representation')){
+     const field=k=>attr(rep,k)||attr(set,k)||'';
+     const mime=field('mimeType'),codec=field('codecs');
+     const kind=field('contentType')||mime.split('/')[0]||(+field('height')?'video':/^mp4a/.test(codec)?'audio':'');
+     if(kind!=='video'&&kind!=='audio')continue;
+     tracks[kind].push({set,rep,height:+field('height'),rate:+field('bandwidth')||0,
+       main:attr(child(set,'Role'),'value')==='main',supported:!mime||/\/mp4$/i.test(mime)});
+   }
+ }
+ const videos=tracks.video.filter(t=>t.supported).sort((a,b)=>b.height-a.height||b.rate-a.rate);
+ const audio=tracks.audio.filter(t=>t.supported).sort((a,b)=>b.main-a.main||b.rate-a.rate)[0];
+ const video=height?videos.find(t=>t.height===height):videos[0];
+ if(!video||tracks.audio.length&&!audio)fail();
+ function build({set,rep,rate}){
+   const path=[root,period,set,rep];
+   let url=base;
+   for(const node of path){
+     const ref=child(node,'BaseURL')?.textContent.trim();
+     if(ref)url=OVDCore.http(ref,url);
+   }
+   const nodes=path.reverse().flatMap(n=>Array.from(n.children).filter(x=>['SegmentTemplate','SegmentList','SegmentBase'].includes(x.localName)));
+   const type=nodes[0]?.localName;
+   if(!type)fail();
+   const levels=nodes.filter(n=>n.localName===type);
+   const get=k=>levels.map(n=>attr(n,k)).find(x=>x!=null);
+   const first=k=>levels.map(n=>child(n,k)).find(Boolean);
+   const plan={ext:'mp4',mime:'video/mp4',parts:[]};
+   const part=(source,span,map=false)=>{
+     const p={url:source?OVDCore.http(source,url):url,map};
+     if(span){
+       if(!/^\d+-\d+$/.test(span))fail();
+       const [start,end]=span.split('-').map(Number);
+       if(!Number.isSafeInteger(end)||start>end)fail();
+       p.range={start,end};
+     }
+     return p;
+   };
+   const init=first('Initialization');
+   if(type==='SegmentTemplate'){
+     const media=get('media'),start=Number(get('startNumber')??1),scale=Number(get('timescale')??1);
+     if(!media||!Number.isSafeInteger(start)||start<0||!(scale>0))fail();
+     const expand=(str,t,n)=>{
+       if(!str||str.length>8192)fail();
+       return str.replace(/\$\$|\$(RepresentationID|Bandwidth|Time|Number)(?:%0(\d{1,2})d)?\$/g,(full,key,pad)=>{
+         if(full==='$$')return '$';
+         const v={RepresentationID:attr(rep,'id'),Bandwidth:rate,Time:t,Number:n}[key];
+         if(v==null||String(v).length>256)fail();
+         return String(v).padStart(+pad||0,'0');
+       });
+     };
+     plan.parts.push(part(expand(get('initialization'),0,start),null,true));
+     let t=0,n=start,chars=0;
+     function push(d,count){
+       if(!Number.isSafeInteger(d)||d<=0||!Number.isSafeInteger(count)||count<=0||count+plan.parts.length>12001)fail();
+       for(let i=0;i<count;i++){
+         if(!Number.isSafeInteger(t)||t<0)fail();
+         const item=part(expand(media,t,n++));
+         chars+=item.url.length;if(chars>8388608)fail();
+         plan.parts.push(item);t+=d;
+       }
+     }
+     const timeline=children(first('SegmentTimeline'),'S');
+     if(timeline.length){
+       for(const [i,s] of timeline.entries()){
+         t=Number(attr(s,'t')??t);
+         const d=+attr(s,'d'),r=Number(attr(s,'r')??0);
+         const end=Number(attr(timeline[i+1],'t')??(duration*scale+Number(get('presentationTimeOffset')||0)));
+         push(d,r===-1?Math.ceil((end-t)/d):r+1);
+       }
+     }else{
+       const d=+get('duration');push(d,Math.ceil(duration*scale/d));
+     }
+   }else{
+     if(!init)fail();
+     plan.parts.push(part(attr(init,'sourceURL'),attr(init,'range'),true));
+     if(type==='SegmentBase'){
+       if(!get('indexRange'))fail();
+       plan.index=part(null,get('indexRange'));
+     }else{
+       const segments=children(nodes[0],'SegmentURL');
+       if(!segments.length||segments.length>12000)fail();
+       for(const s of segments)plan.parts.push(part(attr(s,'media'),attr(s,'mediaRange')));
+     }
+   }
+   return plan;
+ }
+ return {video:build(video),audio:audio?build(audio):null,duration,height:video.height,
+   qualities:[...new Set(videos.map(t=>t.height).filter(Boolean))]};
+}
+function readIndex(plan,b){
+ const data=new DataView(b.buffer,b.byteOffset,b.byteLength);
+ const fail=()=>{throw Error('Некорректный индекс DASH');};
+ if(b.length<32||data.getUint32(4)!==0x73696478||b[8]>1)fail();
+ const size=data.getUint32(0),wide=b[8]===1;
+ let pos=wide?40:32;
+ if(size>b.length||size<pos)fail();
+ const count=data.getUint16(pos-2);
+ if(!count||count>12000||pos+12*count>size)fail();
+ let start=plan.index.range.start+size+(wide?data.getUint32(28)*4294967296+data.getUint32(32):data.getUint32(24));
+ for(let i=0;i<count;i++,pos+=12){
+   const n=data.getUint32(pos);
+   if(!n||n>0x7fffffff||!Number.isSafeInteger(start+n))fail();
+   plan.parts.push({url:plan.index.url,range:{start,end:start+n-1},map:false});
+   start+=n;
+ }
+}
  function pause(ms,signal){
    return new Promise((ok,no)=>{
      const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);ok();},ms);
@@ -66,7 +189,7 @@ globalThis.OVDEngine=(()=>{
    const parts=[];
    let pending=[],length=0;
    const flush=()=>{if(length)parts.push(new Blob(pending));pending=[];length=0;};
-   if(!m.hls){
+   if(!m.hls&&!m.dash){
      await ovdTransfer(OVDCore.http(m.url),'include',signal,width,b=>{
        pending.push(b);length+=b.length;if(length>=2097152)flush();
      },notify,true);
@@ -77,6 +200,16 @@ globalThis.OVDEngine=(()=>{
      if(hit)return Promise.resolve(OVDCore.parse(hit.text,OVDCore.http(hit.base)));
      return playlist(url,signal);
    }
+   let v,a;
+   const read=m.read||get;
+   if(m.dash){
+     const d=dash(m.dash.text,m.dash.url,m.dash.height);
+     v=d.video;a=d.audio;
+     for(const plan of [v,a].filter(Boolean)){
+       if(plan.index)readIndex(plan,(await read(plan.index,signal,2097152)).data);
+       if(m.preview)plan.parts.length=Math.min(3,plan.parts.length);
+     }
+   }else{
    let audio=m.audio;
    let [p,other]=await Promise.all([load(m.url),audio?load(audio):null]);
    if(p.protectedStream)throw Error('Зашифрованный поток');
@@ -84,10 +217,11 @@ globalThis.OVDEngine=(()=>{
      const choice=p.variants.sort((a,b)=>b.height-a.height||b.bitrate-a.bitrate)[0];
      audio=choice.audioURL;[p,other]=await Promise.all([load(choice.url),audio?load(audio):null]);
    }
-   const v=OVDCore.plan(p);
-   const a=other?OVDCore.plan(other):null;
+   v=OVDCore.plan(p);
+   a=other?OVDCore.plan(other):null;
    if(other&&(!p.duration||!other.duration||Math.abs(other.duration-p.duration)>Math.max(2,p.duration*.005)))throw Error('Длительность дорожек отличается');
    if(a&&a.ext!==v.ext)throw Error('Разные контейнеры аудио и видео');
+   }
    const count=v.parts.length+(a?.parts.length||0);
    let complete=0,active=0,parallel=width,lastReduction=-Infinity,good=0,media=false;
    function slowDown(){
@@ -105,7 +239,7 @@ globalThis.OVDEngine=(()=>{
        active++;
        const {part,resolve}=waiting.shift();
        let high=0;
-       get(part,signal,undefined,slowDown,size=>{
+       read(part,signal,undefined,slowDown,size=>{
          if(size<=high||signal.aborted)return;
          bytes+=size-high;high=size;
          if('map' in part)media=true;
@@ -149,5 +283,5 @@ globalThis.OVDEngine=(()=>{
    }
    return {blob:new Blob(parts,{type:v.mime}),ext:v.ext,mime:v.mime};
  }
- return {assemble,get};
+ return {assemble,get,dash};
 })();
