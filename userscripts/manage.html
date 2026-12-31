@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Скрипты · Orion Video Downloader</title>
+<link rel="stylesheet" href="manage.css">
+</head><body>
+<header><img src="../icons/96.png" width="30" height="30" alt="">Orion Video Downloader</header>
+<main>
+<div class="line"><h1>Скрипты</h1><button class="primary" id="add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Добавить</button></div>
+<div class="line tools"><span id="summary"></span><button id="check"><svg viewBox="0 0 24 24"><path d="M20 5v5h-5M4 19v-5h5M4 10a8 8 0 0 1 15-2l1 2M20 14a8 8 0 0 1-15 2l-1-2"/></svg>Проверить все</button></div>
+<div id="msg" role="status"></div>
+<section id="panel" hidden>
+<div class="line"><h2>Новый скрипт</h2><button class="close" id="close" aria-label="Закрыть"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></svg></button></div>
+<div id="tabs"><button data-pane="link" aria-pressed="true">Ссылка</button><button data-pane="local">Файл</button><button data-pane="text">Код</button></div>
+<div id="link"><label for="url">Greasy Fork или HTTPS-ссылка на .user.js</label><input id="url" type="url" placeholder="https://" autocapitalize="off" spellcheck="false"><button class="primary" id="load">Загрузить для просмотра</button></div>
+<div id="local" hidden><label for="file">Выберите .user.js или .txt</label><input type="file" id="file" accept=".js,.txt"></div>
+<div id="text" hidden><textarea id="code" rows="6" spellcheck="false" autocapitalize="off" aria-label="Исходный код" placeholder="// ==UserScript=="></textarea><button class="primary" id="paste">Проверить код</button></div>
+</section>
+<div id="preview"></div>
+<div id="list"></div>
+<section id="starter">
+<div class="glyph"><svg viewBox="0 0 24 24"><path d="M5 5h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V7q0-2 2-2Z M10 9l5 3-5 3Z"/></svg></div>
+<h2>Shikimori · CDNVideoHub</h2>
+<p>Убирает рекламные вставки из настроек плеера перед серией и на паузе.</p>
+<button id="sample">Посмотреть скрипт</button>
+</section>
+<footer>Проверки выполняются, пока расширение активно. После паузы iOS пропущенная проверка запустится при возобновлении работы или открытии менеджера.</footer>
+</main><script src="core.js"></script><script src="manage.js"></script></body></html>

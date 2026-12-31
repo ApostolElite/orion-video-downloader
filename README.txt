@@ -1,3 +1,10 @@
-Orion Video Downloader
+Orion Video Downloader 1.7.2
 
-Инструкции для Orion и Firefox Add-ons находятся в README.md и FIREFOX.md.
+Поиск, предпросмотр и скачивание видео в Orion Browser на iPhone и iPad.
+Поддерживаются прямые медиассылки, совместимые HLS VOD и статический DASH.
+В обычный ZIP для Orion включён необязательный менеджер пользовательских скриптов.
+
+Установка: Orion → Расширения → + → Из файла → OrionVideoDownloader.zip.
+В корне ZIP должен находиться manifest.json, а не второй ZIP.
+Подробные инструкции и ограничения: README.md.
+Политика конфиденциальности: PRIVACY.md.

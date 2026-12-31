@@ -31,10 +31,17 @@ jobs:
           node --check background.js
           node --check probe.js
           node --check spool.js
+          node --check userscripts/core.js
+          node --check userscripts/run.js
+          node --check userscripts/manage.js
+          node --check userscripts/updates.js
+          node --check userscripts/shiki.user.js
       - name: Test episode and download filenames
         run: |
           node tests/download-names.cjs
           node tests/file-stream.cjs
+          node tests/userscripts.cjs
+          python3 tests/package.py
       - name: Read version
         id: version
         run: |
@@ -47,10 +54,10 @@ jobs:
         run: test "$GITHUB_REF_NAME" = "v$VERSION"
       - name: Build and verify ZIP
         run: python3 scripts/build.py
-      - name: Upload Orion ZIP
-        uses: actions/upload-artifact@v4
+      - name: Upload Orion ZIP (direct file)
+        uses: actions/upload-artifact@v7
         with:
-          name: OrionVideoDownloader-v${{ steps.version.outputs.version }}
+          archive: false
           path: dist/OrionVideoDownloader.zip
           if-no-files-found: error
           retention-days: 30
@@ -88,6 +95,8 @@ jobs:
           python3 scripts/build.py --firefox
           .demo-venv/bin/python scripts/demo/create.py
           .demo-venv/bin/python tests/firefox.py
+      - name: Check CDNVideoHub media discovery in Firefox and WebKit
+        run: node tests/cdnvh.cjs
       - name: Check four filename requests in Firefox and capture demo
         run: |
           node scripts/demo/screenshot.cjs
@@ -114,10 +123,16 @@ jobs:
       group: orion-release-${{ needs.build.outputs.version }}
       cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: OrionVideoDownloader-v${{ needs.build.outputs.version }}
+          name: OrionVideoDownloader.zip
           path: dist
+          skip-decompress: true
+      - name: Verify the exact installable archive before release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 scripts/verify_package.py dist/OrionVideoDownloader.zip --version "$VERSION"
       - name: Publish new version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -137,9 +152,13 @@ jobs:
           2. В Orion откройте **Расширения → + → Из файла** и выберите скачанный ZIP.
           3. Обновите страницу с видео и нажмите фиолетовую кнопку.
 
-          Для ручного обновления используйте установочный ZIP следующего выпуска. Архивы Source code предназначены для разработчиков.
+          Для ручного обновления используйте установочный ZIP следующего выпуска. Архивы Source code предназначены для разработчиков. В корне установочного ZIP находится manifest.json, а не второй ZIP.
 
           SHA-256 — $digest
           EOF
+            if [ -f "releases/$tag.md" ]; then
+              printf '\n' >> "$RUNNER_TEMP/notes.md"
+              cat "releases/$tag.md" >> "$RUNNER_TEMP/notes.md"
+            fi
             gh release create "$tag" "$zip" --target "$GITHUB_SHA" --title "Orion Video Downloader $tag" --notes-file "$RUNNER_TEMP/notes.md" --latest
           fi
