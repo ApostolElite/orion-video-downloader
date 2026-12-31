@@ -1,12 +1,14 @@
 (() => {
 'use strict';
-const {storage,matches}=OVDScripts;
+// An unavailable optional module must not interrupt the video downloader.
+if(!globalThis.OVDScripts)return;
+const {storage,matches}=globalThis.OVDScripts;
 function exec(s){
  const node=document.createElement('script');
  node.textContent=OVDScripts.program(s);
  document.documentElement.append(node);node.remove();
 }
-storage('get','ovdUserscripts').then(({ovdUserscripts=[]})=>{
+Promise.resolve().then(()=>storage('get','ovdUserscripts')).then(({ovdUserscripts=[]})=>{
  for(const s of ovdUserscripts){
   if(!s.enabled||!matches(s.meta,location.href,window!==top))continue;
   const run=()=>{try{exec(s)}catch(e){console.warn(s.meta.name,e)}};

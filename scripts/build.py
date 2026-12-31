@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from verify_package import verify_package
+
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("manifest.json", "ranges.js", "content.js", "background.js", "probe.js",
          "popup.html", "popup.js", "engine.js", "mux.js", "spool.html", "spool.js", "fonts/JetBrainsMono-Regular.woff2", "fonts/OFL.txt", "LICENSE") + tuple(f"icons/{n}.png" for n in (16, 32, 48, 64, 96, 128, 256))
@@ -45,10 +47,9 @@ def main():
         manifest.pop("browser_specific_settings", None)
         manifest["description"] = "Поиск, предпросмотр и скачивание видео, выбор качества и менеджер пользовательских скриптов для Orion."
         manifest["background"]["scripts"] += ["userscripts/vendor/acorn.js", "userscripts/core.js", "userscripts/updates.js"]
-        manifest["content_scripts"].insert(0, {
-            "matches": ["*://*/*"], "all_frames": True, "run_at": "document_start",
-            "js": ["userscripts/core.js", "userscripts/run.js"]
-        })
+        # Reuse the same manifest entry as the existing Orion downloader.
+        # Both modules have identical matches, run_at and all_frames.
+        manifest["content_scripts"][0]["js"] += ["userscripts/core.js", "userscripts/run.js"]
         for name in ("core.js", "updates.js", "run.js", "manage.html", "manage.js", "manage.css", "vendor/acorn.js", "vendor/acorn.LICENSE", "shiki.user.js"):
             path = "userscripts/" + name
             payload[path] = (ROOT / path).read_bytes()
@@ -68,6 +69,7 @@ def main():
         for name in payload:
             if archive.read(name) != payload[name]:
                 raise ValueError(f"Archive content mismatch: {name}")
+    verify_package(target, version, orion=not firefox)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="utf-8")
     print(f"Built {target.name}: {target.stat().st_size} bytes, SHA-256 {digest}")

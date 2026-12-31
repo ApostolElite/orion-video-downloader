@@ -41,6 +41,7 @@ jobs:
           node tests/download-names.cjs
           node tests/file-stream.cjs
           node tests/userscripts.cjs
+          python3 tests/package.py
       - name: Read version
         id: version
         run: |
@@ -53,10 +54,10 @@ jobs:
         run: test "$GITHUB_REF_NAME" = "v$VERSION"
       - name: Build and verify ZIP
         run: python3 scripts/build.py
-      - name: Upload Orion ZIP
-        uses: actions/upload-artifact@v4
+      - name: Upload Orion ZIP (direct file)
+        uses: actions/upload-artifact@v7
         with:
-          name: OrionVideoDownloader-v${{ steps.version.outputs.version }}
+          archive: false
           path: dist/OrionVideoDownloader.zip
           if-no-files-found: error
           retention-days: 30
@@ -123,10 +124,15 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: OrionVideoDownloader-v${{ needs.build.outputs.version }}
+          name: OrionVideoDownloader.zip
           path: dist
+          skip-decompress: true
+      - name: Verify the exact installable archive before release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python3 scripts/verify_package.py dist/OrionVideoDownloader.zip --version "$VERSION"
       - name: Publish new version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -146,7 +152,7 @@ jobs:
           2. В Orion откройте **Расширения → + → Из файла** и выберите скачанный ZIP.
           3. Обновите страницу с видео и нажмите фиолетовую кнопку.
 
-          Для ручного обновления используйте установочный ZIP следующего выпуска. Архивы Source code предназначены для разработчиков.
+          Для ручного обновления используйте установочный ZIP следующего выпуска. Архивы Source code предназначены для разработчиков. В корне установочного ZIP находится manifest.json, а не второй ZIP.
 
           SHA-256 — $digest
           EOF
