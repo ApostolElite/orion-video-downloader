@@ -43,6 +43,7 @@ def main():
         target = dist / f"OrionVideoDownloader-Firefox-v{version}.zip"
     else:
         manifest.pop("browser_specific_settings", None)
+        manifest["description"] = "Поиск, предпросмотр и скачивание видео, выбор качества и менеджер пользовательских скриптов для Orion."
         manifest["background"]["scripts"] += ["userscripts/vendor/acorn.js", "userscripts/core.js", "userscripts/updates.js"]
         manifest["content_scripts"].insert(0, {
             "matches": ["*://*/*"], "all_frames": True, "run_at": "document_start",

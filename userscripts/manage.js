@@ -2,7 +2,7 @@
 const {storage,parse,download,sourceURL,hours,dueAt}=OVDScripts;
 const api=globalThis.browser||chrome;
 const $=id=>document.getElementById(id);
-const sampleURL='https://raw.githubusercontent.com/ApostolElite/orion-video-downloader/feature/orion-userscripts/userscripts/shiki.user.js';
+const sampleURL='https://raw.githubusercontent.com/ApostolElite/orion-video-downloader/main/userscripts/shiki.user.js';
 function el(root,tag,text='',cls=''){
  const e=document.createElement(tag);e.className=cls;e.textContent=text;root.append(e);return e;
 }

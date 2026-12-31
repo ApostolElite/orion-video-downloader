@@ -31,10 +31,16 @@ jobs:
           node --check background.js
           node --check probe.js
           node --check spool.js
+          node --check userscripts/core.js
+          node --check userscripts/run.js
+          node --check userscripts/manage.js
+          node --check userscripts/updates.js
+          node --check userscripts/shiki.user.js
       - name: Test episode and download filenames
         run: |
           node tests/download-names.cjs
           node tests/file-stream.cjs
+          node tests/userscripts.cjs
       - name: Read version
         id: version
         run: |
@@ -88,6 +94,8 @@ jobs:
           python3 scripts/build.py --firefox
           .demo-venv/bin/python scripts/demo/create.py
           .demo-venv/bin/python tests/firefox.py
+      - name: Check CDNVideoHub media discovery in Firefox and WebKit
+        run: node tests/cdnvh.cjs
       - name: Check four filename requests in Firefox and capture demo
         run: |
           node scripts/demo/screenshot.cjs
@@ -114,6 +122,7 @@ jobs:
       group: orion-release-${{ needs.build.outputs.version }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: OrionVideoDownloader-v${{ needs.build.outputs.version }}
@@ -141,5 +150,9 @@ jobs:
 
           SHA-256 — $digest
           EOF
+            if [ -f "releases/$tag.md" ]; then
+              printf '\n' >> "$RUNNER_TEMP/notes.md"
+              cat "releases/$tag.md" >> "$RUNNER_TEMP/notes.md"
+            fi
             gh release create "$tag" "$zip" --target "$GITHUB_SHA" --title "Orion Video Downloader $tag" --notes-file "$RUNNER_TEMP/notes.md" --latest
           fi
