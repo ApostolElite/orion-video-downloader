@@ -112,11 +112,21 @@ const OVD_FAST=(()=>{
      if(ver===1){v.setUint32(o,0);v.setUint32(o+4,ticks);}else v.setUint32(o,ticks);
      return a;
    }
-   const mdat=make('mdat',data),where=ftyp.length+8;
-   const tableBox=make('stbl',raw(stsd),full('stts',1,1,mediaScale),full('stsc',1,1,1,1),full('stsz',size,1),full('stco',1,where),full('stss',1,1));
-   const media=make('mdia',header(mdhd,mediaScale),raw(one(mdia,'hdlr')),make('minf',raw(one(minf,'vmhd')),raw(one(minf,'dinf')),tableBox));
-   const movie=make('moov',header(mvhd,movieScale),make('trak',header(tkhd,movieScale,true),media));
-   return new Blob([ftyp,mdat,movie],{type:'video/mp4'});
+   // Some WebKit/GStreamer versions never present a one-sample MP4.
+   // Repeat the independent sync sample at a normal frame rate. Reuse
+   // Blob parts, rather than requesting or allocating more source ranges.
+   const frames=12,delta=Math.max(1,Math.round(mediaScale/12));
+   const mediaTicks=frames*delta,movieTicks=Math.max(1,Math.round(mediaTicks*movieScale/mediaScale));
+   const syncSamples=Array.from({length:frames},(_,i)=>i+1);
+   const buildMovie=where=>{
+     const tableBox=make('stbl',raw(stsd),full('stts',1,frames,delta),full('stsc',1,1,frames,1),full('stsz',size,frames),full('stco',1,where),full('stss',frames,...syncSamples));
+     const media=make('mdia',header(mdhd,mediaTicks),raw(one(mdia,'hdlr')),make('minf',raw(one(minf,'vmhd')),raw(one(minf,'dinf')),tableBox));
+     return make('moov',header(mvhd,movieTicks),make('trak',header(tkhd,movieTicks,true),media));
+   };
+   const moovSize=buildMovie(0).length,movie=buildMovie(ftyp.length+moovSize+8);
+   const mdat=new Uint8Array(8);new DataView(mdat.buffer).setUint32(0,8+size*frames);mdat.set([109,100,97,116],4);
+   const sampleBlob=new Blob([data]);
+   return new Blob([ftyp,movie,mdat,...Array(frames).fill(sampleBlob)],{type:'video/mp4'});
  }
  return {box,readMoov,probe,thumbnail};
 })();
@@ -424,17 +434,21 @@ function loadThumb(t){
  if(actual&&frameLooksUseful(actual)){t.visual?.remove();t.visual=actual;rememberThumb(t.u,actual);thumbFailures.delete(t.u);t.box.prepend(actual);t.done=true;setThumbState(t,'ready');return;}
  
  const previous=thumbFailures.get(t.u)?.tries||0;
- const v=el('video');v.className='ovd-frame ovd-loading';v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload='auto';v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.setAttribute('muted','');v.setAttribute('aria-hidden','true');if(previous===1&&/^https?:/.test(t.u))v.crossOrigin='anonymous';t.box.prepend(v);t.loading=true;setThumbState(t,'loading');t.box.classList.add('is-loading');thumbActive++;scheduleRender();
+ let v=el('video');v.className='ovd-frame ovd-loading';v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload='auto';v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.setAttribute('muted','');v.setAttribute('aria-hidden','true');if(previous===1&&/^https?:/.test(t.u))v.crossOrigin='anonymous';t.box.prepend(v);t.loading=true;setThumbState(t,'loading');t.box.classList.add('is-loading');thumbActive++;scheduleRender();
  let finished=false,wanted=null,timer,pulse,frameRequest=null,tries=0,clipURL='',usingClip=false,clipStarted=false,clipPending=false;const clipAbort=new AbortController();
  const events=[['loadedmetadata',metadata],['durationchange',metadata],['loadeddata',capture],['seeked',capture],['canplay',capture],['timeupdate',capture],['error',failed]];
  function finish(image,cancelled=false){if(finished)return;finished=true;clipAbort.abort();clearTimeout(timer);clearInterval(pulse);if(frameRequest!=null&&v.cancelVideoFrameCallback)try{v.cancelVideoFrameCallback(frameRequest);}catch{}t.cancel=null;t.loading=false;t.box.classList.remove('is-loading');thumbActive--;for(const [e,f] of events)v.removeEventListener(e,f);if(!usingClip)rememberMedia(t.u,v);releaseVideo(v);if(clipURL)URL.revokeObjectURL(clipURL);if(image&&thumbs.get(t.u)===t){t.visual?.remove();t.visual=image;rememberThumb(t.u,image);thumbFailures.delete(t.u);t.box.prepend(image);t.done=true;setThumbState(t,'ready');}else if(!cancelled){const n=previous+1;const delay=n*2000;thumbFailures.set(t.u,{tries:n,next:Date.now()+delay});t.done=n>=3;fallbackThumb(t);setThumbState(t,t.visual?'ready':t.done?'failed':'idle');if(!t.done)setTimeout(pumpThumbs,delay+50);}else setThumbState(t,t.visual?'ready':'idle');scheduleRender();setTimeout(pumpThumbs,0);}
  function seek(fraction){const d=v.duration;if(!Number.isFinite(d)||d<=.3)return false;wanted=Math.max(.1,Math.min(d-.1,d*fraction));try{v.currentTime=wanted;return true;}catch{return false;}}
  function metadata(){if(clipPending)return;if(!usingClip)rememberMedia(t.u,v);if(wanted===null&&v.readyState>=1){if(usingClip&&['Видео','Видео (источник)'].includes(t.k))wanted=0;else seek(.4);}}
- function capture(){if(finished||clipPending)return;const single=usingClip&&['Видео','Видео (источник)'].includes(t.k);if(single?!(v.readyState>=2&&v.videoWidth>0&&!v.seeking):!validThumbTime(v,wanted))return;const image=frameImage(v);if(!image)return;if(!frameLooksUseful(image)){if(tries<3){tries++;if(seek([.58,.76,.25][tries-1]))return;}return;}finish(image);}
+ function capture(){if(finished||clipPending)return;const single=usingClip&&['Видео','Видео (источник)'].includes(t.k);if(single?!(v.readyState>=2&&v.videoWidth>0&&!v.seeking):!validThumbTime(v,wanted))return;const image=frameImage(v);if(!image)return;if(!frameLooksUseful(image)){if(single)return;if(tries<3){tries++;if(seek([.58,.76,.25][tries-1]))return;}return;}finish(image);}
  function clipFallback(){
    if(finished||clipStarted)return finish(null);
    if(!['HLS','DASH','Видео','Видео (источник)'].includes(t.k)||!/^https?:/i.test(t.u))return finish(null);
-   clipStarted=true;clipPending=true;clearTimeout(timer);timer=setTimeout(()=>finish(null),20000);
+   clipStarted=true;clipPending=true;clearTimeout(timer);
+   for(const [e,f] of events)v.removeEventListener(e,f);
+   if(frameRequest!=null&&v.cancelVideoFrameCallback)try{v.cancelVideoFrameCallback(frameRequest);}catch{}
+   frameRequest=null;const fresh=v.cloneNode(false);fresh.removeAttribute('src');fresh.removeAttribute('crossorigin');fresh.muted=true;fresh.defaultMuted=true;fresh.playsInline=true;
+   releaseVideo(v);v=fresh;t.box.prepend(v);for(const [e,f] of events)v.addEventListener(e,f);timer=setTimeout(()=>{t.box.dataset.failure='timeout-'+v.readyState+'-'+v.networkState+'-'+v.currentTime;finish(null);},20000);
    usingClip=true;wanted=null;tries=0;
    const task=t.k==='HLS'?hlsClip(t.u,clipAbort.signal):
      t.k==='DASH'?dashSource(t.u,clipAbort.signal).then(dash=>OVDEngine.assemble({dash,preview:true,width:3,read:readDash},clipAbort.signal,()=>{})).then(r=>r.blob):
@@ -445,12 +459,12 @@ function loadThumb(t){
      // A local, bounded clip needs an actual decode on WebKit/iOS. Do not
      // autoplay the original remote player; stop this muted clip on capture.
      v.play().catch(()=>{});
-   }).catch(()=>finish(null));
+   }).catch(e=>{t.box.dataset.failure='clip-'+String(e?.message||e).slice(0,120);finish(null);});
  }
- function failed(){if(clipPending)return;if(clipStarted)finish(null);else clipFallback();}
+ function failed(){if(clipPending)return;if(clipStarted){t.box.dataset.failure='media-'+(v.error?.code||0);finish(null);}else clipFallback();}
  for(const [e,f] of events)v.addEventListener(e,f);
  // WebKit can deliver seeked before a decoded frame is ready. Poll until the frame is available;
- // never call play() on a hidden thumbnail.
+ // only the isolated, muted local clip may request playback.
  pulse=setInterval(()=>{if(finished||clipPending)return;if(wanted===null)metadata();capture();if(!finished&&frameRequest==null&&v.requestVideoFrameCallback){try{frameRequest=v.requestVideoFrameCallback(()=>{frameRequest=null;capture();});}catch{}}},300);
  t.cancel=()=>finish(null,true);if(t.k==='DASH'){clipFallback();return;}timer=setTimeout(()=>{capture();if(!finished)clipFallback();},previous?12000:8000);try{v.src=t.u;v.load();}catch{clipFallback();}
 }
