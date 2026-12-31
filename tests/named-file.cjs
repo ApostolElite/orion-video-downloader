@@ -126,7 +126,15 @@ const fs=require('node:fs');
   assert.equal(await hls.locator('article').count(),1);
   assert.match(await hls.locator('article').first().innerText(),/media_0/);
   console.log('Verified switch and HLS audio grouping',engine.name());
-  await hls.route('**/dash01/*',r=>r.fulfill({path:pathUtil.join(mediaDir,pathUtil.basename(new URL(r.request().url()).pathname))}));
+  await hls.route('**/dash01/*',r=>{
+    const name=pathUtil.basename(new URL(r.request().url()).pathname);
+    // The grouping-only manifests above deliberately have no media fixture.
+    // Preview may probe them before the real download fetches the fMP4
+    // manifests below. Model an actual HTTP failure instead of throwing
+    // an unhandled ENOENT from Playwright's asynchronous route handler.
+    if(name==='v.ts'||name==='a.ts')return r.fulfill({status:404,body:'Grouping-only fixture'});
+    return r.fulfill({path:pathUtil.join(mediaDir,name)});
+  });
   await hls.evaluate(()=>{
     browser.runtime.sendMessage=async m=>m.kind==='runVideo'?{error:'Fetch is aborted',network:true}:null;
     const original=window.fetch;

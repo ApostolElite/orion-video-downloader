@@ -13,10 +13,11 @@ permissions:
 
 concurrency:
   group: orion-build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   build:
+    timeout-minutes: 12
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -68,6 +69,7 @@ jobs:
           npx --yes web-ext@latest lint --source-dir "$RUNNER_TEMP/amo"
 
   screenshot:
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +77,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install demo tools
+        timeout-minutes: 8
         run: |
           npm install --no-save --no-package-lock playwright@1.51.1
           npx playwright install --with-deps firefox webkit
@@ -116,6 +119,7 @@ jobs:
           retention-days: 30
 
   release:
+    timeout-minutes: 8
     needs: [build, screenshot]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
