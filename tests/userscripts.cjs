@@ -1,0 +1,36 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const src=fs.readFileSync('userscripts/shiki.user.js','utf8');
+let state={},handle,remote=src;
+global.browser={storage:{local:{get:async()=>structuredClone(state),set:async o=>Object.assign(state,structuredClone(o))}},
+ runtime:{getURL:p=>'extension://test/'+p,onMessage:{addListener:fn=>handle=fn}}};
+global.setInterval=()=>{};
+global.fetch=async url=>({url,ok:true,text:async()=>remote});
+require('../userscripts/core');
+require('../userscripts/updates');
+const {parse,matches,newer,sourceURL}=OVDScripts;
+const meta=parse(src);
+assert(matches(meta,'https://shikimori.io/animes/59130-x/watch?episode=2',false));
+assert(matches(meta,'https://player.cdnvideohub.com/frame/',true));
+assert(!matches(meta,'https://shikimori.io.evil.org/animes/59130/watch',false));
+assert(!matches({...meta,top:true},'https://player.cdnvideohub.com/frame/',true));
+assert(!matches({...meta,exclude:['*://*.cdnvideohub.com/*']},'https://player.cdnvideohub.com/frame/',true));
+assert.throws(()=>parse(src.replace('@grant none','@grant GM_xmlhttpRequest')));
+assert.throws(()=>sourceURL('http://test.org'));
+assert.equal(sourceURL('https://greasyfork.org/ru/scripts/526228-test'),'https://greasyfork.org/scripts/526228/code/script.user.js');
+assert(newer('1.10','1.9'));
+const item={id:'a',code:src,meta,url:'https://test.org/x.user.js',enabled:true,auto:false,checked:0};
+const send=action=>new Promise(resolve=>handle({type:'ovd-manager',action,id:'a',item},{url:browser.runtime.getURL('userscripts/manage.html')},resolve));
+const current=()=>state.ovdUserscripts[0];
+(async()=>{
+ assert.equal(handle({type:'ovd-manager',action:'remove'},{url:'https://test.org'}),undefined);
+ await send('install');remote=src.replace('1.0.0','1.1.0');
+ await send('due');assert.equal(current().code,src);assert.match(current().status,/1.1.0/);
+ await send('auto');await send('all');assert.equal(current().code,remote);
+ remote=remote.replace('1.1.0','1.2.0').replace('shikimori.io','example.org');
+ await send('all');assert.equal(current().meta.version,'1.1.0');
+ remote='<html>';await send('all');assert.equal(current().meta.version,'1.1.0');
+ await send('toggle');assert(!current().enabled);
+ await send('remove');assert(!current());
+ console.log('Userscript installation, matching and update tests passed');
+})().catch(e=>{console.error(e);process.exitCode=1});

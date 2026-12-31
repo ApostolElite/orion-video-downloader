@@ -43,18 +43,28 @@ def main():
         target = dist / f"OrionVideoDownloader-Firefox-v{version}.zip"
     else:
         manifest.pop("browser_specific_settings", None)
+        manifest["background"]["scripts"] += ["userscripts/core.js", "userscripts/updates.js"]
+        manifest["content_scripts"].insert(0, {
+            "matches": ["*://*/*"], "all_frames": True, "run_at": "document_start",
+            "js": ["userscripts/core.js", "userscripts/run.js"]
+        })
+        for name in ("core.js", "updates.js", "run.js", "manage.html", "manage.js", "shiki.user.js"):
+            path = "userscripts/" + name
+            payload[path] = (ROOT / path).read_bytes()
+        payload["popup.html"] = payload["popup.html"].replace(
+            b"</html>", '<a href="userscripts/manage.html" target="_blank" style="display:block;text-align:center;padding:12px;background:#7552e9;color:white;border-radius:12px;text-decoration:none">Пользовательские скрипты</a></html>'.encode())
         payload["manifest.json"] = (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode()
         target = dist / "OrionVideoDownloader.zip"
     with ZipFile(target, "w", compression=ZIP_DEFLATED, compresslevel=9) as archive:
-        for name in FILES:
+        for name in payload:
             info = ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
             info.compress_type = ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
             archive.writestr(info, payload[name], compresslevel=9)
     with ZipFile(target) as archive:
-        if archive.testzip() is not None or archive.namelist() != list(FILES):
+        if archive.testzip() is not None or archive.namelist() != list(payload):
             raise ValueError("Archive verification failed")
-        for name in FILES:
+        for name in payload:
             if archive.read(name) != payload[name]:
                 raise ValueError(f"Archive content mismatch: {name}")
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
