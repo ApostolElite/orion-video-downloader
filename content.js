@@ -33,7 +33,92 @@ const OVD_FAST=(()=>{
  function children(b,start,end){const a=[];for(let p=start;p+8<=end&&a.length<10000;){const x=box(b,p,end);if(!x||x.end>end)break;a.push(x);p=x.end;}return a;}
  function readMoov(b){const root=box(b,0);if(!root||root.type!=='moov'||root.end>b.length)return null;const d=new DataView(b.buffer,b.byteOffset,b.byteLength);let best=null;for(const trak of children(b,root.head,root.end).filter(x=>x.type==='trak')){const t=children(b,trak.start+trak.head,trak.end),tk=t.find(x=>x.type==='tkhd'),md=t.find(x=>x.type==='mdia');if(!tk||!md)continue;const m=children(b,md.start+md.head,md.end),hd=m.find(x=>x.type==='hdlr');if(!hd||hd.start+hd.head+12>hd.end||String.fromCharCode(...b.subarray(hd.start+hd.head+8,hd.start+hd.head+12))!=='vide')continue;const p=tk.start+tk.head,version=b[p],offset=p+(version===1?88:76);if(![0,1].includes(version)||offset+8>tk.end)continue;let w=Math.round(d.getUint32(offset)/65536),h=Math.round(d.getUint32(offset+4)/65536);const matrix=offset-36;if(d.getInt32(matrix)===0&&d.getInt32(matrix+16)===0&&Math.abs(d.getInt32(matrix+4))===65536&&Math.abs(d.getInt32(matrix+12))===65536)[w,h]=[h,w];let duration=0;const mh=m.find(x=>x.type==='mdhd');if(mh){const p=mh.start+mh.head,v=b[p],q=p+(v===1?20:12);if((v===0||v===1)&&q+(v===1?12:8)<=mh.end){const scale=d.getUint32(q),n=v===1?d.getUint32(q+4)*4294967296+d.getUint32(q+8):d.getUint32(q+4);if(scale&&Number.isSafeInteger(n)&&n>0&&n!==4294967295)duration=n/scale;}}if(w>0&&h>0&&w<=16384&&h<=16384&&(!best||w*h>best.width*best.height))best={width:w,height:h,duration};}return best;}
  async function probe(read){let chunk=await read(0,65535),total=chunk.total,offset=0; if(!Number.isSafeInteger(total)||total<8)return null;for(let i=0;i<32&&offset+8<=total;i++){if(offset<chunk.start||offset+16>chunk.start+chunk.bytes.length&&offset+16<=total||offset+8>chunk.start+chunk.bytes.length)chunk=await read(offset,Math.min(total-1,offset+65535));const p=offset-chunk.start,b=chunk.bytes;const x=box(b,p);if(!x)return null;let size=x.size;if(new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(p)===0)size=total-offset;if(size< x.head||offset+size>total)return null;if(x.type==='moov'){if(size>MAX)return null;const data=p+size<=b.length?b.subarray(p,p+size):(await read(offset,offset+size-1)).bytes;if(data.length!==size)return null;return readMoov(data);}offset+=size;}return null;}
- return {box,readMoov,probe};
+ // Build a small, independent MP4 with one sync sample from an ordinary
+ // unencrypted AVC track. No whole-file download, no CDN URL modification.
+ async function thumbnail(read){
+   const bad=()=>{throw Error('Кадр MP4 недоступен');};
+   const first=await read(0,65535),total=first.total;
+   if(!Number.isSafeInteger(total)||total<8)bad();
+   let chunk=first,offset=0,moov,ftyp;
+   const exact=async(start,end)=>{
+     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end>=total||end<start||end-start>=MAX)bad();
+     if(start>=chunk.start&&end<chunk.start+chunk.bytes.length)return chunk.bytes.slice(start-chunk.start,end-chunk.start+1);
+     const r=await read(start,end);
+     if(r.total!==total||r.start!==start||r.bytes.length!==end-start+1)bad();
+     return r.bytes;
+   };
+   for(let i=0;i<32&&offset+8<=total;i++){
+     if(offset<chunk.start||offset+Math.min(16,total-offset)>chunk.start+chunk.bytes.length)
+       chunk={start:offset,bytes:await exact(offset,Math.min(total-1,offset+65535))};
+     const p=offset-chunk.start,x=box(chunk.bytes,p);
+     if(!x)bad();
+     const zero=new DataView(chunk.bytes.buffer,chunk.bytes.byteOffset,chunk.bytes.byteLength).getUint32(p)===0;
+     const size=zero?total-offset:x.size;
+     if(size<x.head||offset+size>total)bad();
+     if(x.type==='ftyp'&&size<=4096)ftyp=await exact(offset,offset+size-1);
+     if(x.type==='moov'){if(size>MAX)bad();moov=await exact(offset,offset+size-1);if(ftyp)break;}
+     offset+=size;
+   }
+   if(!moov||!ftyp)bad();
+   const d=new DataView(moov.buffer,moov.byteOffset,moov.byteLength);
+   const root=box(moov,0),kids=x=>children(moov,x.start+x.head,x.end);
+   const one=(x,t)=>{const a=kids(x).filter(y=>y.type===t);if(a.length!==1)bad();return a[0];};
+   const raw=x=>moov.slice(x.start,x.end);
+   const p=x=>x.start+x.head;
+   const get=(x,o)=>{if(p(x)+o+4>x.end)bad();return d.getUint32(p(x)+o);};
+   const table=(x,stride)=>{const n=get(x,4);if(n>500000||p(x)+8+n*stride>x.end)bad();return n;};
+   const traks=kids(root).filter(x=>x.type==='trak');
+   const trak=traks.find(x=>{const h=one(one(x,'mdia'),'hdlr');return String.fromCharCode(...moov.subarray(p(h)+8,p(h)+12))==='vide';});
+   if(!trak)bad();
+   const mdia=one(trak,'mdia'),minf=one(mdia,'minf'),stbl=one(minf,'stbl'),stsd=one(stbl,'stsd'),stts=one(stbl,'stts'),stsc=one(stbl,'stsc'),stsz=one(stbl,'stsz'),mvhd=one(root,'mvhd'),tkhd=one(trak,'tkhd'),mdhd=one(mdia,'mdhd');
+   if(get(stsd,4)!==1||!['avc1','avc3'].includes(String.fromCharCode(...moov.subarray(p(stsd)+12,p(stsd)+16))))bad();
+   const count=get(stsz,8),fixed=get(stsz,4);
+   if(!count||count>500000||(!fixed&&p(stsz)+12+count*4>stsz.end))bad();
+   const sampleSize=i=>fixed||get(stsz,12+4*(i-1));
+   const timing=table(stts,8);let duration=0,n=0;
+   for(let i=0;i<timing;i++){const c=get(stts,8+i*8),dt=get(stts,12+i*8);duration+=c*dt;n+=c;}
+   if(n!==count||!Number.isSafeInteger(duration)||!duration)bad();
+   let target=1,clock=0;
+   for(let i=0;i<timing;i++){const c=get(stts,8+i*8),dt=get(stts,12+i*8);if(!dt)bad();if(clock+c*dt>duration*.4){target+=Math.floor((duration*.4-clock)/dt);break;}clock+=c*dt;target+=c;}
+   const sync=kids(stbl).find(x=>x.type==='stss');let sample=target;
+   if(sync){sample=0;for(let i=0,n=table(sync,4);i<n;i++){const s=get(sync,8+i*4);if(s<1||s>count)bad();if(s>target)break;sample=s;}if(!sample)bad();}
+   const offsets=kids(stbl).find(x=>x.type==='stco'||x.type==='co64');if(!offsets)bad();
+   const stride=offsets.type==='co64'?8:4,chunks=table(offsets,stride),runs=table(stsc,12);
+   let firstSample=1,start=-1;
+   for(let i=0;i<runs;i++){
+     const a=get(stsc,8+i*12),b=i+1<runs?get(stsc,8+(i+1)*12):chunks+1,per=get(stsc,12+i*12),desc=get(stsc,16+i*12);
+     if(!per||desc!==1||a<1||b<=a||b>chunks+1||(i===0&&a!==1))bad();
+     const num=(b-a)*per;
+     if(sample<firstSample+num){
+       const index=a+Math.floor((sample-firstSample)/per),base=firstSample+(index-a)*per;
+       start=get(offsets,8+(index-1)*stride);
+       if(stride===8)start=start*4294967296+get(offsets,12+(index-1)*stride);
+       for(let s=base;s<sample;s++)start+=sampleSize(s);
+       break;
+     }
+     firstSample+=num;
+   }
+   const size=sampleSize(sample);if(start<0||!size||size>MAX)bad();
+   const data=await exact(start,start+size-1);
+   const num=v=>{const a=new Uint8Array(4);new DataView(a.buffer).setUint32(0,v);return a;};
+   const join=parts=>{const a=new Uint8Array(parts.reduce((n,b)=>n+b.length,0));let o=0;for(const b of parts){a.set(b,o);o+=b.length;}return a;};
+   const make=(t,...parts)=>{const a=join([new Uint8Array(8),...parts]);new DataView(a.buffer).setUint32(0,a.length);a.set([...t].map(c=>c.charCodeAt(0)),4);return a;};
+   const full=(t,...v)=>make(t,num(0),...v.map(num));
+   const scale=x=>get(x,moov[p(x)]===1?20:12);
+   const movieScale=scale(mvhd),mediaScale=scale(mdhd);if(!movieScale||!mediaScale)bad();
+   function header(x,ticks,track=false){
+     const a=raw(x),v=new DataView(a.buffer),ver=a[x.head],o=x.head+(track?(ver===1?28:20):(ver===1?24:16));
+     if(![0,1].includes(ver)||o+(ver===1?8:4)>a.length)bad();
+     if(ver===1){v.setUint32(o,0);v.setUint32(o+4,ticks);}else v.setUint32(o,ticks);
+     return a;
+   }
+   const mdat=make('mdat',data),where=ftyp.length+8;
+   const tableBox=make('stbl',raw(stsd),full('stts',1,1,mediaScale),full('stsc',1,1,1,1),full('stsz',size,1),full('stco',1,where),full('stss',1,1));
+   const media=make('mdia',header(mdhd,mediaScale),raw(one(mdia,'hdlr')),make('minf',raw(one(minf,'vmhd')),raw(one(minf,'dinf')),tableBox));
+   const movie=make('moov',header(mvhd,movieScale),make('trak',header(tkhd,movieScale,true),media));
+   return new Blob([ftyp,mdat,movie],{type:'video/mp4'});
+ }
+ return {box,readMoov,probe,thumbnail};
 })();
 
 let preferNative=false;
@@ -152,7 +237,7 @@ function filename(u,forced){
  const suffix=q&&!new RegExp('(?:^|[^0-9])'+q+'p(?:$|[^a-z0-9])','i').test(title)?' - '+q+'p':'';
  return safeVideoStem(title,210-suffix.length)+suffix+'.'+ext;
 }
-function add(u,t='',force=false,origin='general'){if(!ovdEnabled)return;if(typeof u!=='string'||! /^(https?:|blob:)/i.test(u))return;if(!u.startsWith('blob:')){try{const x=new URL(u);x.hash='';u=x.href;if(/doubleclick|googlesyndication|google-analytics|\.(?:jpg|jpeg|png|gif|webp|svg|css|js|woff2?)(?:$|\?)/i.test(x.hostname+x.pathname))return;}catch{return;}}if(typeof t==='string'&&/^video\//i.test(t)){if(sourceMimes.size>=10000&&!sourceMimes.has(u))sourceMimes.delete(sourceMimes.keys().next().value);sourceMimes.set(u,t);}const kind=classify(u,t)||(force&&origin==='player'&&!/\.(?:html?|json|php|js|css|jpg|png|m4s|ts|aac|m4a|vtt|srt)$/i.test(new URL(u).pathname)?'Видео (источник)':null);if(!kind||kind==='Фрагмент')return;const old=evidence.get(u);if(origin==='network'&&(ownMediaRequests.get(u)||0)>Date.now()&&!['player','network'].includes(old))origin='general';if(origin==='player'||origin==='network')registerPlayerFamily(u);if(origin==='player'||!old||(origin==='network'&&old==='general'))evidence.set(u,origin); if(found.has(u)){if(topFrame){scheduleRender();if(old!==evidence.get(u))scheduleAnalysis();}if(!topFrame&&origin==='player'&&old!=='player')relayFrame({ovd:1,url:u,type:t,force,origin,name:names.get(u)?.n||'',titleFacts:[...(titleEvidence.get(u)||[]),...pageFacts.map(f=>({...f,rank:Math.min(5,f.rank),kind:'frame-page'}))],details:meta.get(u),poster:posters.get(u)});if((found.get(u)==='Видео (источник)'&&kind!=='Видео (источник)')||kind==='DASH'||kind==='HLS')found.set(u,kind);if(!topFrame&&(meta.has(u)||titleEvidence.has(u)))relayFrame({ovd:1,url:u,type:t,force,origin:evidence.get(u),name:names.get(u)?.n||'',titleFacts:[...(titleEvidence.get(u)||[]),...pageFacts.map(f=>({...f,rank:Math.min(5,f.rank),kind:'frame-page'}))],details:meta.get(u),poster:posters.get(u)});return;}if(origin==='general'&&found.size>=10000&&!isPlayer(u))return;found.set(u,kind);if(!fastStats.first)fastStats.first=Date.now()-startedAt;if(!topFrame)relayFrame({ovd:1,url:u,type:t,force,origin:evidence.get(u),name:names.get(u)?.n||'',titleFacts:[...(titleEvidence.get(u)||[]),...pageFacts.map(f=>({...f,rank:Math.min(5,f.rank),kind:'frame-page'}))],details:meta.get(u),poster:posters.get(u)});else {scheduleRender();scheduleAnalysis();}}
+function add(u,t='',force=false,origin='general'){if(!ovdEnabled)return;if(typeof u!=='string'||! /^(https?:|blob:)/i.test(u))return;if(!u.startsWith('blob:')){try{const x=new URL(u);x.hash='';u=x.href;if(/doubleclick|googlesyndication|google-analytics|\.(?:jpg|jpeg|png|gif|webp|svg|css|js|woff2?)(?:$|\?)/i.test(x.hostname+x.pathname))return;}catch{return;}}if(typeof t==='string'&&/^video\//i.test(t)){if(sourceMimes.size>=10000&&!sourceMimes.has(u))sourceMimes.delete(sourceMimes.keys().next().value);sourceMimes.set(u,t);}const kind=classify(u,t)||(force&&origin==='player'&&!/\.(?:html?|json|php|js|css|jpg|png|m4s|ts|aac|m4a|vtt|srt)$/i.test(new URL(u).pathname)?'Видео (источник)':null);if(!kind||kind==='Фрагмент')return;const old=evidence.get(u);if(origin==='network'&&(ownMediaRequests.get(u)||0)>Date.now()&&!['player','network'].includes(old))origin='general';if(origin==='player'||origin==='network')registerPlayerFamily(u);if(origin==='player'||!old||(origin==='network'&&old==='general'))evidence.set(u,origin); if(found.has(u)){if(topFrame){scheduleRender();if(old!==evidence.get(u))scheduleAnalysis();}if(!topFrame&&origin==='player'&&old!=='player')relayFrame({ovd:1,url:u,type:t,force,origin,name:names.get(u)?.n||'',titleFacts:[...(titleEvidence.get(u)||[]),...pageFacts.map(f=>({...f,rank:Math.min(5,f.rank),kind:'frame-page'}))],details:meta.get(u),poster:posters.get(u)});if((found.get(u)==='Видео (источник)'&&kind!=='Видео (источник)')||kind==='DASH'||kind==='HLS')found.set(u,kind);if(!topFrame&&(meta.has(u)||titleEvidence.has(u)||posters.has(u)))relayFrame({ovd:1,url:u,type:t,force,origin:evidence.get(u),name:names.get(u)?.n||'',titleFacts:[...(titleEvidence.get(u)||[]),...pageFacts.map(f=>({...f,rank:Math.min(5,f.rank),kind:'frame-page'}))],details:meta.get(u),poster:posters.get(u)});return;}if(origin==='general'&&found.size>=10000&&!isPlayer(u))return;found.set(u,kind);if(!fastStats.first)fastStats.first=Date.now()-startedAt;if(!topFrame)relayFrame({ovd:1,url:u,type:t,force,origin:evidence.get(u),name:names.get(u)?.n||'',titleFacts:[...(titleEvidence.get(u)||[]),...pageFacts.map(f=>({...f,rank:Math.min(5,f.rank),kind:'frame-page'}))],details:meta.get(u),poster:posters.get(u)});else {scheduleRender();scheduleAnalysis();}}
 window.addEventListener('ovd-media',e=>{if(!ovdEnabled)return;try{const d=JSON.parse(e.detail);if(d.manifest){captureManifest(d.url,d.manifest);add(d.url,d.type,false,d.origin||'general');}else if(d.config)parseConfig(d.config,!!d.player);else add(d.url,d.type,!!d.force,d.origin||(d.force?'player':'general'));}catch{}});window.addEventListener('ovd-ready',()=>{ready=true;render();});
 function inject(){if(passivePlayer){ready=true;return;}if(!document.documentElement)return setTimeout(inject,30);try{const s=document.createElement('script');s.src=api.runtime.getURL('probe.js');s.onload=()=>s.remove();s.onerror=()=>{s.remove();render();};document.documentElement.append(s);}catch{}}inject();
 const previews=new Set();let signature='',lastDeep=0;
@@ -300,13 +385,16 @@ function startMetadata(u){
   fastMetadata(u,ac.signal).then(result=>{if(cancelled)return;clearTimeout(deadline);metadataActive.delete(u);if(result){feedback(Date.now()-begin,true);fastStats.binary++;const old=meta.get(u)||{};meta.set(u,{...old,...result,duration:result.duration||old.duration||0});metadataChecks.set(u,{tries:2,next:Infinity});scheduleRender();scheduleAnalysis();}else{feedback(Date.now()-begin,false);if(analysisAllowed(u,k,analysisScope())){fastStats.fallback++;startVideoMetadata(u);}else scheduleAnalysis();}}).catch(()=>{if(cancelled)return;clearTimeout(deadline);metadataActive.delete(u);if(analysisAllowed(u,k,analysisScope())){fastStats.fallback++;startVideoMetadata(u);}else scheduleAnalysis();});return;
  }startVideoMetadata(u);
 }
-async function fastMetadata(u,signal){
- if(!/^https?:/i.test(u)||/\.(?:webm|ogv)(?:$|\?)/i.test(u))return null;
+function mediaRangeReader(u,signal){
  let useBackground=false,knownTotal=0;const checked=x=>{if(knownTotal&&x.total!==knownTotal)throw Error('Размер файла изменился');knownTotal=x.total;return x;};
  const read=async(start,end)=>{if(signal.aborted)throw Error('Таймаут метаданных');
   if(!useBackground){try{const r=await fetch(u,{credentials:'include',headers:{Range:`bytes=${start}-${end}`},signal});const m=/^bytes (\d+)-(\d+)\/(\d+)$/.exec(r.headers.get('content-range')||'');if(r.status!==206||!m||+m[1]!==start||+m[2]!==Math.min(end,+m[3]-1)){r.body?.cancel().catch(()=>{});throw Error('Нет Range');}const b=new Uint8Array(await (await bounded(r,end-start+1,signal)).arrayBuffer());if(b.length!==+m[2]-start+1)throw Error('Неполный диапазон');return checked({start,total:+m[3],bytes:b});}catch(e){if(signal.aborted)throw e;useBackground=true;}}
   const r=await new Promise((ok,no)=>{const stop=()=>no(Error('Таймаут метаданных'));if(signal.aborted)return stop();signal.addEventListener('abort',stop,{once:true});send({kind:'metadataRange',url:u,range:{start,end}}).then(ok,no).finally(()=>signal.removeEventListener('abort',stop));});if(signal.aborted||!r?.base64)throw Error(r?.error||'Нет диапазона');const bytes=Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0));if(!Number.isSafeInteger(r.total)||bytes.length!==Math.min(end,r.total-1)-start+1)throw Error('Неполный диапазон');return checked({start,total:r.total,bytes});};
- return OVD_FAST.probe(read);
+ return read;
+}
+async function fastMetadata(u,signal){
+ if(!/^https?:/i.test(u)||/\.(?:webm|ogv)(?:$|\?)/i.test(u))return null;
+ return OVD_FAST.probe(mediaRangeReader(u,signal));
 }
 function startVideoMetadata(u){
  if(!shadow||!found.has(u)){scheduleAnalysis();return;}
@@ -321,7 +409,7 @@ function startVideoMetadata(u){
 window.addEventListener('pagehide',event=>{if(event.persisted||[...prepared.values()].some(p=>p.sharing))return;for(const job of jobs.values())job.abort();for(const u of [...prepared.keys()])removePrepared(u);for(const stop of [...metadataActive.values()])stop();});
 function frameImage(v){if(v.readyState<2||!v.videoWidth||!v.videoHeight)return null;try{const c=el('canvas');c.width=Math.min(480,v.videoWidth);c.height=Math.max(1,Math.round(c.width*v.videoHeight/v.videoWidth));const ctx=c.getContext('2d');if(!ctx)return null;ctx.drawImage(v,0,0,c.width,c.height);c.className='ovd-frame';c.setAttribute('role','img');c.setAttribute('aria-label','Кадр видео');return c;}catch{return null;}}
 function posterFor(u){const p=posters.get(u)||posters.get(meta.get(u)?.parent)||matchingPlayer(u)?.poster;try{const url=new URL(p||'',document.baseURI);return p&&/^https?:$/.test(url.protocol)?url.href:'';}catch{return '';}}
-function setThumbState(t,state){t.box.dataset.state=state;t.box.classList.toggle('has-frame',!!t.visual);t.caption.textContent=state==='failed'?'Открыть видео':state==='loading'?'Загрузка кадра…':state==='ready'?'':'Предпросмотр';}
+function setThumbState(t,state){t.box.dataset.state=state;t.box.title=state==='failed'?'Кадр недоступен · нажмите для просмотра':state==='loading'?'Получение кадра':'Воспроизвести предпросмотр';t.box.classList.toggle('has-frame',!!t.visual);t.caption.textContent=state==='failed'?'Открыть видео':state==='loading'?'Загрузка кадра…':state==='ready'?'':'Предпросмотр';}
 function fallbackThumb(t){if(t.visual)return;const p=posterFor(t.u);if(p&&t.poster!==p){t.poster=p;const img=el('img');img.className='ovd-frame';img.alt='Обложка видео';img.onload=()=>{if(thumbs.get(t.u)===t&&!t.visual){t.visual=img;t.box.prepend(img);setThumbState(t,t.loading?'loading':'ready');}};img.onerror=()=>{};img.src=p;}}
 function frameIcon(){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('width','30');s.setAttribute('height','30');s.setAttribute('aria-hidden','true');const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d','M9 5l11 7-11 7z');p.setAttribute('fill','currentColor');s.append(p);return s;}
 function getThumb(u,k){let t=thumbs.get(u);if(t){fallbackThumb(t);return t.box;}const box=btn('',()=>{previews.clear();previews.add(u);render();});box.className='ovd-thumb';box.setAttribute('aria-label','Воспроизвести предпросмотр');box.title='Воспроизвести предпросмотр';const icon=el('span');icon.className='ovd-play';icon.append(frameIcon());const caption=el('span');caption.className='ovd-thumb-caption';box.append(icon,caption);const cached=cachedThumb(u);const exhausted=(thumbFailures.get(u)?.tries||0)>=3;t={u,k,box,caption,visible:false,done:!!cached||exhausted,loading:false,visual:cached||null,poster:'',cancel:null};thumbs.set(u,t);if(cached)box.prepend(cached);else fallbackThumb(t);setThumbState(t,cached?'ready':exhausted?'failed':'idle');return box;}
@@ -334,21 +422,34 @@ function loadThumb(t){
  const target=player?thumbTime(player.duration):null;
  const actual=player&&target!=null&&player.readyState>=2&&!player.seeking&&player.currentTime>=Math.min(30,player.duration*.20)&&frameImage(player);
  if(actual&&frameLooksUseful(actual)){t.visual?.remove();t.visual=actual;rememberThumb(t.u,actual);thumbFailures.delete(t.u);t.box.prepend(actual);t.done=true;setThumbState(t,'ready');return;}
- if(t.k==='DASH'){t.done=true;fallbackThumb(t);setThumbState(t,t.visual?'ready':'failed');return;}
+ 
  const previous=thumbFailures.get(t.u)?.tries||0;
  const v=el('video');v.className='ovd-frame ovd-loading';v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload='auto';v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.setAttribute('muted','');v.setAttribute('aria-hidden','true');if(previous===1&&/^https?:/.test(t.u))v.crossOrigin='anonymous';t.box.prepend(v);t.loading=true;setThumbState(t,'loading');t.box.classList.add('is-loading');thumbActive++;scheduleRender();
- let finished=false,wanted=null,timer,pulse,frameRequest=null,tries=0;
+ let finished=false,wanted=null,timer,pulse,frameRequest=null,tries=0,clipURL='',usingClip=false,clipStarted=false;const clipAbort=new AbortController();
  const events=[['loadedmetadata',metadata],['durationchange',metadata],['loadeddata',capture],['seeked',capture],['canplay',capture],['timeupdate',capture],['error',failed]];
- function finish(image,cancelled=false){if(finished)return;finished=true;clearTimeout(timer);clearInterval(pulse);if(frameRequest!=null&&v.cancelVideoFrameCallback)try{v.cancelVideoFrameCallback(frameRequest);}catch{}t.cancel=null;t.loading=false;t.box.classList.remove('is-loading');thumbActive--;for(const [e,f] of events)v.removeEventListener(e,f);rememberMedia(t.u,v);releaseVideo(v);if(image&&thumbs.get(t.u)===t){t.visual?.remove();t.visual=image;rememberThumb(t.u,image);thumbFailures.delete(t.u);t.box.prepend(image);t.done=true;setThumbState(t,'ready');}else if(!cancelled){const n=previous+1;const delay=n*2000;thumbFailures.set(t.u,{tries:n,next:Date.now()+delay});t.done=n>=3;fallbackThumb(t);setThumbState(t,t.visual?'ready':t.done?'failed':'idle');if(!t.done)setTimeout(pumpThumbs,delay+50);}else setThumbState(t,t.visual?'ready':'idle');scheduleRender();setTimeout(pumpThumbs,0);}
+ function finish(image,cancelled=false){if(finished)return;finished=true;clipAbort.abort();clearTimeout(timer);clearInterval(pulse);if(frameRequest!=null&&v.cancelVideoFrameCallback)try{v.cancelVideoFrameCallback(frameRequest);}catch{}t.cancel=null;t.loading=false;t.box.classList.remove('is-loading');thumbActive--;for(const [e,f] of events)v.removeEventListener(e,f);if(!usingClip)rememberMedia(t.u,v);releaseVideo(v);if(clipURL)URL.revokeObjectURL(clipURL);if(image&&thumbs.get(t.u)===t){t.visual?.remove();t.visual=image;rememberThumb(t.u,image);thumbFailures.delete(t.u);t.box.prepend(image);t.done=true;setThumbState(t,'ready');}else if(!cancelled){const n=previous+1;const delay=n*2000;thumbFailures.set(t.u,{tries:n,next:Date.now()+delay});t.done=n>=3;fallbackThumb(t);setThumbState(t,t.visual?'ready':t.done?'failed':'idle');if(!t.done)setTimeout(pumpThumbs,delay+50);}else setThumbState(t,t.visual?'ready':'idle');scheduleRender();setTimeout(pumpThumbs,0);}
  function seek(fraction){const d=v.duration;if(!Number.isFinite(d)||d<=.3)return false;wanted=Math.max(.1,Math.min(d-.1,d*fraction));try{v.currentTime=wanted;return true;}catch{return false;}}
- function metadata(){rememberMedia(t.u,v);if(wanted===null&&v.readyState>=1)seek(.4);}
+ function metadata(){if(!usingClip)rememberMedia(t.u,v);if(wanted===null&&v.readyState>=1)seek(.4);}
  function capture(){if(finished||!validThumbTime(v,wanted))return;const image=frameImage(v);if(!image)return;if(!frameLooksUseful(image)){if(tries<3){tries++;if(seek([.58,.76,.25][tries-1]))return;}return;}finish(image);}
- function failed(){finish(null);}
+ function clipFallback(){
+   if(finished||clipStarted)return finish(null);
+   if(!['HLS','DASH','Видео','Видео (источник)'].includes(t.k)||!/^https?:/i.test(t.u))return finish(null);
+   clipStarted=true;clearTimeout(timer);timer=setTimeout(()=>finish(null),20000);
+   usingClip=true;wanted=null;tries=0;
+   const task=t.k==='HLS'?hlsClip(t.u,clipAbort.signal):
+     t.k==='DASH'?dashSource(t.u,clipAbort.signal).then(dash=>OVDEngine.assemble({dash,preview:true,width:3,read:readDash},clipAbort.signal,()=>{})).then(r=>r.blob):
+     OVD_FAST.thumbnail(mediaRangeReader(t.u,clipAbort.signal));
+   task.then(blob=>{
+     if(finished)return;
+     clipURL=URL.createObjectURL(blob);v.removeAttribute('crossorigin');v.src=clipURL;v.load();
+   }).catch(()=>finish(null));
+ }
+ function failed(){if(clipStarted)finish(null);else clipFallback();}
  for(const [e,f] of events)v.addEventListener(e,f);
  // WebKit can deliver seeked before a decoded frame is ready. Poll until the frame is available;
  // never call play() on a hidden thumbnail.
  pulse=setInterval(()=>{if(finished)return;if(wanted===null)metadata();capture();if(!finished&&frameRequest==null&&v.requestVideoFrameCallback){try{frameRequest=v.requestVideoFrameCallback(()=>{frameRequest=null;capture();});}catch{}}},300);
- t.cancel=()=>finish(null,true);timer=setTimeout(()=>{capture();if(!finished)finish(null);},previous?22000:15000);try{v.src=t.u;v.load();}catch{finish(null);}
+ t.cancel=()=>finish(null,true);if(t.k==='DASH'){clipFallback();return;}timer=setTimeout(()=>{capture();if(!finished)clipFallback();},previous?12000:8000);try{v.src=t.u;v.load();}catch{clipFallback();}
 }
 function frameLooksUseful(image){try{const data=image.getContext('2d').getImageData(0,0,image.width,image.height).data;let total=0,n=0;for(let i=0;i<data.length;i+=256){total+=(data[i]+data[i+1]+data[i+2])/3;n++;}return total/Math.max(1,n)>=18;}catch{return true;}}
 
@@ -1080,7 +1181,7 @@ if(!jobs.has(u)&&!prepared.has(u)&&canUseNative(u,k)){
  direct.onclick=e=>{if(e.isTrusted){d.open=false;browserVideo(u);}};
  inner.append(direct);}
 }
-inner.append(action('Копировать имя файла','copy',()=>{d.open=false;return copyText(filename(u,prepared.get(u)?.ext),'Имя файла скопировано');},'secondary'));if(k!=='DASH')inner.append(action('Обновить кадр','refresh',()=>{d.open=false;thumbFailures.delete(u);const t=thumbs.get(u);if(t){t.cancel?.();t.done=false;setThumbState(t,t.visual?'ready':'idle');pumpThumbs();}else render();},'secondary'));inner.append(action('Изменить название','edit',()=>{d.open=false;const n=prompt('Название видео',videoName(u));if(n&&n.trim()){titleEvidence.set(u,[{title:n.trim().slice(0,200),rank:100,kind:'manual'}]);render();}},'secondary'));if(prepared.has(u))inner.append(action('Освободить память','close',()=>removePrepared(u),'secondary'));d.append(s,inner);return d;}
+inner.append(action('Копировать имя файла','copy',()=>{d.open=false;return copyText(filename(u,prepared.get(u)?.ext),'Имя файла скопировано');},'secondary'));inner.append(action('Обновить кадр','refresh',()=>{d.open=false;thumbFailures.delete(u);const t=thumbs.get(u);if(t){t.cancel?.();t.done=false;setThumbState(t,t.visual?'ready':'idle');pumpThumbs();}else render();},'secondary'));inner.append(action('Изменить название','edit',()=>{d.open=false;const n=prompt('Название видео',videoName(u));if(n&&n.trim()){titleEvidence.set(u,[{title:n.trim().slice(0,200),rank:100,kind:'manual'}]);render();}},'secondary'));if(prepared.has(u))inner.append(action('Освободить память','close',()=>removePrepared(u),'secondary'));d.append(s,inner);return d;}
 function analysisSummary(entries,plan){const eligible=[...found].filter(([u])=>!meta.get(u)?.audioOnly&&(!onlyPlayer||isPlayer(u))),scope=analysisScope();let waiting=0,deferred=0;for(const [u,k] of eligible){if(!analysisAllowed(u,k,scope)){if(!scope.parents.has(u))deferred++;continue;}if((k==='HLS'||k==='DASH')&&!inspected.has(u)&&(attempts.get(u)||0)<=Date.now())waiting++;else if(metadataEligible(u,k))waiting++;}const active=activeInspections+metadataActive.size;const busy=active>0||waiting>0||thumbActive>0||scanTimer!==null;uiFloat.classList.toggle('busy',busy);uiSummary.textContent=entries.length?'Показано '+plan.visible.length+' из '+entries.length+(plan.best?' · максимум '+plan.best+'p':''):'Пока нет видео';const parts=[];if(active)parts.push('Проверка '+active);if(waiting)parts.push('В очереди '+waiting);if(thumbActive)parts.push('Кадры '+thumbActive);if(jobs.size)parts.push('Загрузка видео');if(!parts.length)parts.push(scanTimer!==null?'Поиск новых источников…':'Поиск активен');const text=parts.join(' · ');if(uiActivity.dataset.text!==text){uiActivity.dataset.text=text;uiActivity.textContent=text;}uiActivity.classList.toggle('busy',busy);status.textContent='Перехват: '+(ready?'активен':'не подтверждён')+' · всего '+found.size+' · после фильтра плеера '+entries.length+' · в выбранном качестве '+plan.visible.length+' · первая находка '+(fastStats.first||0)+' мс · MP4 '+fastStats.binary+' · резерв '+fastStats.fallback+' · кеш плейлистов '+fastStats.reused+' · отложено вариантов '+deferred;}
 
 function updateTask(plan){const u=[...jobs.keys(),...prepared.keys()].find(u=>!plan.visible.some(([v])=>v===u));uiTask.hidden=!u;if(!u){uiTask.replaceChildren();uiTask.dataset.key='';return;}const key=JSON.stringify([u,jobs.has(u),prepared.has(u),transfers.get(u),messages.get(u)]);if(uiTask.dataset.key===key)return;uiTask.dataset.key=key;uiTask.replaceChildren(el('strong','Файл вне выбранного фильтра'),el('p',videoName(u)));if(!jobs.has(u)&&messages.has(u))uiTask.append(el('small',messages.get(u)));const actions=el('div');actions.className='ovd-actions';downloadButtons(u,found.get(u),actions);if(prepared.has(u))actions.append(action('Удалить','close',()=>removePrepared(u),'secondary'));uiTask.append(actions);}
