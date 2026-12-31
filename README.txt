@@ -1,4 +1,4 @@
-Orion Video Downloader 1.7.2
+Orion Video Downloader 1.7.3
 
 Поиск, предпросмотр и скачивание видео в Orion Browser на iPhone и iPad.
 Поддерживаются прямые медиассылки, совместимые HLS VOD и статический DASH.
