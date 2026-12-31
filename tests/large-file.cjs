@@ -56,7 +56,14 @@ async function test(engine,remote){
   const frame=page.frames().find(f=>f.url().endsWith('/spool.html'));
   if(remote)assert.ok(frame);
   assert.equal(await (remote?frame:page).evaluate(()=>globalThis.rangeCount),100);
-  const disk=frame&&await frame.evaluate(()=>!!navigator.storage?.getDirectory);
+  // In page-fetch mode a failed optional disk writer is disposed asynchronously.
+  // Its frame can vanish here while the valid Blob fallback is already ready.
+  // Storage mode is diagnostic; keep all byte, filename and range assertions.
+  let storageMode='blob';
+  if(frame){
+   try{storageMode=await frame.evaluate(()=>!!navigator.storage?.getDirectory)?'disk':'blob';}
+   catch(e){if(remote||!frame.isDetached())throw e;storageMode='unknown (optional frame detached)';}
+  }
   const [download]=await Promise.all([page.waitForEvent('download'),ready.click()]);
   assert.match(download.suggestedFilename(),/Горные маршруты.*серия 6.*\.webm$/i);
   const path=await download.path();
@@ -70,7 +77,7 @@ async function test(engine,remote){
   }
   assert.equal(pos,total);
   assert.equal(page.url(),'https://demo.example/');
-  console.log('Verified large named download',engine.name(),remote?'frame fetch':'page fetch',disk?'disk':'blob',pos,download.suggestedFilename());
+  console.log('Verified large named download',engine.name(),remote?'frame fetch':'page fetch',storageMode,pos,download.suggestedFilename());
  }finally{await browser.close();}
 }
 (async()=>{for(const engine of [firefox,webkit]){await test(engine,false);await test(engine,true);}})().catch(e=>{console.error(e);process.exit(1)});
