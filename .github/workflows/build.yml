@@ -97,6 +97,8 @@ jobs:
           .demo-venv/bin/python tests/firefox.py
       - name: Check CDNVideoHub media discovery in Firefox and WebKit
         run: node tests/cdnvh.cjs
+      - name: Verify decoded thumbnails, MP4 ranges and cleanup in Firefox and WebKit
+        run: node tests/preview.cjs
       - name: Check four filename requests in Firefox and capture demo
         run: |
           node scripts/demo/screenshot.cjs
