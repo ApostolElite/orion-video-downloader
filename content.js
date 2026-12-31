@@ -430,7 +430,7 @@ function loadThumb(t){
  function finish(image,cancelled=false){if(finished)return;finished=true;clipAbort.abort();clearTimeout(timer);clearInterval(pulse);if(frameRequest!=null&&v.cancelVideoFrameCallback)try{v.cancelVideoFrameCallback(frameRequest);}catch{}t.cancel=null;t.loading=false;t.box.classList.remove('is-loading');thumbActive--;for(const [e,f] of events)v.removeEventListener(e,f);if(!usingClip)rememberMedia(t.u,v);releaseVideo(v);if(clipURL)URL.revokeObjectURL(clipURL);if(image&&thumbs.get(t.u)===t){t.visual?.remove();t.visual=image;rememberThumb(t.u,image);thumbFailures.delete(t.u);t.box.prepend(image);t.done=true;setThumbState(t,'ready');}else if(!cancelled){const n=previous+1;const delay=n*2000;thumbFailures.set(t.u,{tries:n,next:Date.now()+delay});t.done=n>=3;fallbackThumb(t);setThumbState(t,t.visual?'ready':t.done?'failed':'idle');if(!t.done)setTimeout(pumpThumbs,delay+50);}else setThumbState(t,t.visual?'ready':'idle');scheduleRender();setTimeout(pumpThumbs,0);}
  function seek(fraction){const d=v.duration;if(!Number.isFinite(d)||d<=.3)return false;wanted=Math.max(.1,Math.min(d-.1,d*fraction));try{v.currentTime=wanted;return true;}catch{return false;}}
  function metadata(){if(clipPending)return;if(!usingClip)rememberMedia(t.u,v);if(wanted===null&&v.readyState>=1){if(usingClip&&['Видео','Видео (источник)'].includes(t.k))wanted=0;else seek(.4);}}
- function capture(){if(finished||clipPending||!validThumbTime(v,wanted))return;const image=frameImage(v);if(!image)return;if(!frameLooksUseful(image)){if(tries<3){tries++;if(seek([.58,.76,.25][tries-1]))return;}return;}finish(image);}
+ function capture(){if(finished||clipPending)return;const single=usingClip&&['Видео','Видео (источник)'].includes(t.k);if(single?!(v.readyState>=2&&v.videoWidth>0&&!v.seeking):!validThumbTime(v,wanted))return;const image=frameImage(v);if(!image)return;if(!frameLooksUseful(image)){if(tries<3){tries++;if(seek([.58,.76,.25][tries-1]))return;}return;}finish(image);}
  function clipFallback(){
    if(finished||clipStarted)return finish(null);
    if(!['HLS','DASH','Видео','Видео (источник)'].includes(t.k)||!/^https?:/i.test(t.u))return finish(null);
@@ -441,7 +441,10 @@ function loadThumb(t){
      OVD_FAST.thumbnail(mediaRangeReader(t.u,clipAbort.signal));
    task.then(blob=>{
      if(finished)return;
-     clipURL=URL.createObjectURL(blob);v.removeAttribute('crossorigin');v.src=clipURL;clipPending=false;v.load();
+     clipURL=URL.createObjectURL(blob);v.removeAttribute('crossorigin');v.style.opacity='1';v.src=clipURL;clipPending=false;v.load();
+     // A local, bounded clip needs an actual decode on WebKit/iOS. Do not
+     // autoplay the original remote player; stop this muted clip on capture.
+     v.play().catch(()=>{});
    }).catch(()=>finish(null));
  }
  function failed(){if(clipPending)return;if(clipStarted)finish(null);else clipFallback();}

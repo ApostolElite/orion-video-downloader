@@ -60,7 +60,7 @@ async function browserTest(engine){
   await page.locator('#float').waitFor();
   await page.evaluate(media=>receive({kind:'ovdFrame',frameUrl:'https://player.example/episode/2',data:{ovd:1,url:media,type:'video/mp4',force:true,origin:'player',details:{height:360,width:640,duration:12},name:'Fixture',titleFacts:[{episode:2,season:1,rank:9}]}}),media);
   await page.locator('#float').click();
-  await page.locator('.ovd-thumb[data-state=ready] canvas').waitFor();
+  try{await page.locator('.ovd-thumb[data-state=ready] canvas').waitFor();}catch(e){console.error(engine.name(),'thumbnail failure',await page.locator('.ovd-thumb').evaluateAll(nodes=>nodes.map(n=>({state:n.dataset.state,html:n.innerHTML.slice(0,250),video:[...n.querySelectorAll('video')].map(v=>({ready:v.readyState,network:v.networkState,paused:v.paused,time:v.currentTime,duration:v.duration,width:v.videoWidth,error:v.error?.message,blob:v.src.startsWith('blob:')}))}))),{requests,transferred});throw e;}
   const stats=await page.locator('.ovd-thumb canvas').evaluate(c=>{
    const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
    let min=255,max=0,opaque=0;
