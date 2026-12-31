@@ -43,12 +43,12 @@ def main():
         target = dist / f"OrionVideoDownloader-Firefox-v{version}.zip"
     else:
         manifest.pop("browser_specific_settings", None)
-        manifest["background"]["scripts"] += ["userscripts/core.js", "userscripts/updates.js"]
+        manifest["background"]["scripts"] += ["userscripts/vendor/acorn.js", "userscripts/core.js", "userscripts/updates.js"]
         manifest["content_scripts"].insert(0, {
             "matches": ["*://*/*"], "all_frames": True, "run_at": "document_start",
             "js": ["userscripts/core.js", "userscripts/run.js"]
         })
-        for name in ("core.js", "updates.js", "run.js", "manage.html", "manage.js", "shiki.user.js"):
+        for name in ("core.js", "updates.js", "run.js", "manage.html", "manage.js", "manage.css", "vendor/acorn.js", "vendor/acorn.LICENSE", "shiki.user.js"):
             path = "userscripts/" + name
             payload[path] = (ROOT / path).read_bytes()
         payload["popup.html"] = payload["popup.html"].replace(

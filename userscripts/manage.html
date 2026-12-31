@@ -1,13 +1,28 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Скрипты · Orion Video Downloader</title>
-<style>
-:root{color-scheme:light dark;--accent:light-dark(#5834be,#c4afff)}body{margin:auto;max-width:620px;padding:24px 16px 70px;font:16px/1.45 system-ui;overflow-wrap:anywhere}h1{font-size:27px;margin:6px 0 16px}h2{font-size:18px;margin:0 0 6px}small,p{font-size:14px;opacity:.82}article,section{border:1px solid #8885;border-radius:20px;padding:16px;margin:12px 0}button,input,textarea{font:inherit;border:0;border-radius:12px;padding:11px;box-sizing:border-box;background:#8882}input,textarea{width:100%;margin:7px 0}input[type=checkbox]{width:22px;height:22px;accent-color:#7952df;vertical-align:middle}button{color:var(--accent);font-weight:550;margin:5px 5px 0 0;cursor:pointer;font-size:15px;min-height:44px}button:disabled{opacity:.55}.primary{background:#6841d1;color:white}summary{cursor:pointer;padding:9px 0}pre{max-height:300px;overflow:auto;white-space:pre-wrap}#msg{color:var(--accent);position:sticky;top:0;background:Canvas}label{display:block;margin-bottom:6px}#msg:not(:empty){padding:10px 0}strong{color:var(--accent)}
-</style>
-<small>ORION VIDEO DOWNLOADER</small><h1>Пользовательские скрипты</h1>
-<section><label>Ссылка на Greasy Fork или .user.js<input id="url" type="url" placeholder="https://" autocapitalize="off" spellcheck="false"></label>
-<button class="primary" id="load">Проверить ссылку</button>
-<details><summary>Из файла или текста</summary><input type="file" id="file" accept=".js,.txt"><textarea id="code" rows="5" spellcheck="false" placeholder="// ==UserScript=="></textarea><button id="paste">Проверить код</button></details>
-<button id="sample">Shikimori · убрать рекламу CDNVideoHub</button></section>
-<div role="status" id="msg"></div><div id="preview"></div>
-<h2>Установленные</h2><button id="check">Проверить обновления</button>
-<p>Проверка раз в сутки при работе расширения. После изменений перезагрузите страницу сайта.</p><div id="list"></div>
-<script src="core.js"></script><script src="manage.js"></script></html>
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Скрипты · Orion Video Downloader</title>
+<link rel="stylesheet" href="manage.css">
+</head><body>
+<header><img src="../icons/96.png" width="30" height="30" alt="">Orion Video Downloader</header>
+<main>
+<div class="line"><h1>Скрипты</h1><button class="primary" id="add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Добавить</button></div>
+<div class="line tools"><span id="summary"></span><button id="check"><svg viewBox="0 0 24 24"><path d="M20 5v5h-5M4 19v-5h5M4 10a8 8 0 0 1 15-2l1 2M20 14a8 8 0 0 1-15 2l-1-2"/></svg>Проверить все</button></div>
+<div id="msg" role="status"></div>
+<section id="panel" hidden>
+<div class="line"><h2>Новый скрипт</h2><button class="close" id="close" aria-label="Закрыть"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></svg></button></div>
+<div id="tabs"><button data-pane="link" aria-pressed="true">Ссылка</button><button data-pane="local">Файл</button><button data-pane="text">Код</button></div>
+<div id="link"><label for="url">Greasy Fork или HTTPS-ссылка на .user.js</label><input id="url" type="url" placeholder="https://" autocapitalize="off" spellcheck="false"><button class="primary" id="load">Загрузить для просмотра</button></div>
+<div id="local" hidden><label for="file">Выберите .user.js или .txt</label><input type="file" id="file" accept=".js,.txt"></div>
+<div id="text" hidden><textarea id="code" rows="6" spellcheck="false" autocapitalize="off" aria-label="Исходный код" placeholder="// ==UserScript=="></textarea><button class="primary" id="paste">Проверить код</button></div>
+</section>
+<div id="preview"></div>
+<div id="list"></div>
+<section id="starter">
+<div class="glyph"><svg viewBox="0 0 24 24"><path d="M5 5h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V7q0-2 2-2Z M10 9l5 3-5 3Z"/></svg></div>
+<h2>Shikimori · CDNVideoHub</h2>
+<p>Убирает рекламные вставки из настроек плеера перед серией и на паузе.</p>
+<button id="sample">Посмотреть скрипт</button>
+</section>
+<footer>Проверки выполняются, пока расширение активно. После паузы iOS пропущенная проверка запустится при возобновлении работы или открытии менеджера.</footer>
+</main><script src="core.js"></script><script src="manage.js"></script></body></html>

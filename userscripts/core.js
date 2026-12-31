@@ -71,5 +71,27 @@ async function download(url){
   return t;
  }finally{clearTimeout(timer)}
 }
-globalThis.OVDScripts={storage,parse,matches,newer,sourceURL,download};
+function program(s){
+ const data=JSON.stringify({resources:s.resources,meta:s.meta});
+ return `(function(){
+ const {resources,meta}=${data};
+ const unsafeWindow=window,GM_info={script:{...meta,matches:meta.sites,resources:meta.resources.map(row=>{
+   const [name,url]=row.split(/\\s+/);return {name,url,content:resources[name]};
+ })}},GM_getResourceText=k=>resources[k],
+ GM_getResourceURL=k=>'data:text/plain;charset=utf-8,'+encodeURIComponent(resources[k]),
+ GM_addStyle=css=>{const el=document.createElement('style');el.textContent=css;(document.head||document.documentElement).append(el);return el},
+ GM={info:GM_info,addStyle:GM_addStyle,getResourceText:async k=>resources[k],getResourceUrl:async k=>GM_getResourceURL(k)};
+ ${s.libs.join('\n;\n')}
+ ;(function(){
+ ${s.code}
+ }).call(window)
+ }).call(window)`;
+}
+const intervals=[0,1,6,12,24,72,168];
+function hours(s){return intervals.includes(s.hours)?s.hours:24}
+function dueAt(s){
+ if(!s.enabled||!s.url||s.meta.fixed||!hours(s))return null;
+ return (s.checked||s.installed||0)+hours(s)*3600000;
+}
+globalThis.OVDScripts={program,intervals,hours,dueAt,storage,parse,matches,newer,sourceURL,download};
 })();

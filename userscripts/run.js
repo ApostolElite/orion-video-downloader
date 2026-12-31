@@ -3,18 +3,7 @@
 const {storage,matches}=OVDScripts;
 function exec(s){
  const node=document.createElement('script');
- const data=JSON.stringify({resources:s.resources,meta:s.meta});
- node.textContent=`(function(){
- const {resources,meta}=${data};
- const unsafeWindow=window,GM_info={script:{...meta,matches:meta.sites}},GM_getResourceText=k=>resources[k],
- GM_getResourceURL=k=>'data:text/plain;charset=utf-8,'+encodeURIComponent(resources[k]),
- GM_addStyle=css=>{const el=document.createElement('style');el.textContent=css;(document.head||document.documentElement).append(el);return el},
- GM={info:GM_info,addStyle:GM_addStyle,getResourceText:async k=>resources[k],getResourceUrl:async k=>GM_getResourceURL(k)};
- ${s.libs.join('\n;\n')}
- ;(function(){
- ${s.code}
- }).call(window)
- }).call(window)`;
+ node.textContent=OVDScripts.program(s);
  document.documentElement.append(node);node.remove();
 }
 storage('get','ovdUserscripts').then(({ovdUserscripts=[]})=>{
